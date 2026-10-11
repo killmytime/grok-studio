@@ -403,7 +403,7 @@ export function listAllImages(opts?: {
   status?: string;
   limit?: number;
   offset?: number;
-}): { images: GalleryImage[]; total: number } {
+}): { images: GalleryImage[]; total: number; error_count: number } {
   const db = getDb();
   const where: string[] = [];
   const params: unknown[] = [];
@@ -417,7 +417,9 @@ export function listAllImages(opts?: {
     where.push('i.conversation_id = ?');
     params.push(opts.conversation_id);
   }
-  if (opts?.status && opts.status !== 'all') {
+  if (opts?.status === 'shown') {
+    where.push("(i.status IS NULL OR i.status = 'completed' OR i.status = 'pending')");
+  } else if (opts?.status && opts.status !== 'all') {
     where.push('i.status = ?');
     params.push(opts.status);
   } else if (!opts?.status) {
@@ -445,8 +447,10 @@ export function listAllImages(opts?: {
     ORDER BY i.created_at DESC
     LIMIT ? OFFSET ?
   `).all(...params, limit, offset) as any[];
+  const errorCount = (db.prepare(`SELECT COUNT(*) as c FROM images WHERE status = 'error'`).get() as { c: number }).c;
   return {
     total,
+    error_count: errorCount,
     images: rows.map((r) => ({
       ...parseImageRow(r)!,
       conversation_title: r.conversation_title ?? null,
@@ -488,25 +492,38 @@ export function updateImage(id: string, updates: Partial<ImageAsset> & { extra_j
   return getImage(id);
 }
 
+function unlinkStoredFile(rel: string | null | undefined) {
+  if (!rel || rel === '.' || rel.endsWith('/')) return;
+  const full = join(/* turbopackIgnore: true */ DATA_DIR, rel);
+  if (!existsSync(/* turbopackIgnore: true */ full)) return;
+  unlinkSync(/* turbopackIgnore: true */ full);
+}
+
 export function deleteImage(id: string): boolean {
   const db = getDb();
   const img = db.prepare(`SELECT file_path, thumb_path FROM images WHERE id = ?`).get(id) as { file_path: string; thumb_path: string } | undefined;
   if (!img) return false;
 
-  // Physical delete of files
   try {
-    const imgFullPath = join(/* turbopackIgnore: true */ DATA_DIR, img.file_path);
-    const thumbFullPath = join(/* turbopackIgnore: true */ DATA_DIR, img.thumb_path);
-    if (existsSync(/* turbopackIgnore: true */ imgFullPath)) unlinkSync(/* turbopackIgnore: true */ imgFullPath);
-    if (existsSync(/* turbopackIgnore: true */ thumbFullPath)) unlinkSync(/* turbopackIgnore: true */ thumbFullPath);
+    unlinkStoredFile(img.file_path);
+    unlinkStoredFile(img.thumb_path);
   } catch (e) {
     console.error('Failed to delete image files:', e);
-    // Continue to delete DB record even if file delete fails
   }
 
   // Delete DB record
   const result = db.prepare(`DELETE FROM images WHERE id = ?`).run(id);
   return result.changes > 0;
+}
+
+export function deleteImagesByStatus(status: 'error'): number {
+  const db = getDb();
+  const rows = db.prepare(`SELECT id FROM images WHERE status = ?`).all(status) as { id: string }[];
+  let deleted = 0;
+  for (const row of rows) {
+    if (deleteImage(row.id)) deleted += 1;
+  }
+  return deleted;
 }
 
 // Settings

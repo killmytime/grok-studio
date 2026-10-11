@@ -72,6 +72,8 @@ export default function GalleryView() {
   const { toast } = useToast();
   const [images, setImages] = useState<GalleryImage[]>([]);
   const [total, setTotal] = useState(0);
+  const [errorCount, setErrorCount] = useState(0);
+  const [clearingErrors, setClearingErrors] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [kind, setKind] = useState<'' | 'generate' | 'edit' | 'upload'>('');
@@ -140,7 +142,7 @@ export default function GalleryView() {
       if (kind) params.set('kind', kind);
       if (filterConv) params.set('conversation_id', filterConv);
       if (q) params.set('q', q);
-      params.set('status', 'all');
+      params.set('status', 'shown');
       params.set('limit', String(PAGE));
       params.set('offset', String(reset ? 0 : offsetRef.current));
       const res = await fetch(`/api/images?${params}`);
@@ -149,6 +151,7 @@ export default function GalleryView() {
       const incoming: GalleryImage[] = data.images || [];
       const t = data.total || 0;
       setTotal(t);
+      setErrorCount(Number(data.error_count) || 0);
       mergeIncoming(incoming, reset);
       const nextOffset = (reset ? 0 : offsetRef.current) + incoming.length;
       offsetRef.current = nextOffset;
@@ -222,6 +225,9 @@ export default function GalleryView() {
           return;
         }
         if (img.status === 'error') {
+          setImages((prev) => prev.filter((x) => x.id !== id));
+          setTotal((n) => Math.max(0, n - 1));
+          setErrorCount((n) => n + 1);
           toast({ title: '生成失败', description: img.error_message || '任务失败', variant: 'error' });
           return;
         }
@@ -343,6 +349,23 @@ export default function GalleryView() {
       toast({ title: '改图失败', description: e.message, variant: 'error' });
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function clearErrors() {
+    if (!errorCount || clearingErrors) return;
+    if (!confirm(`清除 ${errorCount} 条失败记录？`)) return;
+    setClearingErrors(true);
+    try {
+      const res = await fetch('/api/images?status=error', { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '清除失败');
+      setErrorCount(0);
+      toast({ title: `已清除 ${data.deleted ?? errorCount} 条失败记录`, variant: 'default' });
+    } catch (e: any) {
+      toast({ title: '清除失败', description: e.message, variant: 'error' });
+    } finally {
+      setClearingErrors(false);
     }
   }
 
@@ -551,6 +574,20 @@ export default function GalleryView() {
           </form>
         </div>
       </header>
+
+      {errorCount > 0 && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-red-900/40 bg-red-950/30 px-3 py-1.5 text-xs text-red-200 md:px-5">
+          <span>{errorCount} 条失败记录不在下面的墙里</span>
+          <button
+            type="button"
+            className="ml-auto rounded-full border border-red-400/40 px-2 py-0.5 text-[11px] text-red-100 hover:bg-red-900/40 disabled:opacity-50"
+            disabled={clearingErrors}
+            onClick={() => void clearErrors()}
+          >
+            {clearingErrors ? '清除中…' : '清除'}
+          </button>
+        </div>
+      )}
 
       <div className="min-h-0 flex-1 overflow-auto px-2 py-3 md:px-4 md:py-5">
         {loading && (

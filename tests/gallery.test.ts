@@ -87,6 +87,24 @@ describe('gallery listing', () => {
     const data = await (await imagesRoute.GET(new Request('http://localhost/api/images?status=all'))).json();
     expect(data.total).toBe(4);
     expect(data.images.some((img: any) => img.status === 'error')).toBe(true);
+    expect(data.error_count).toBe(1);
+  });
+
+  it('status=shown keeps pending and leaves failures for a separate clear', async () => {
+    const pending = db.addImage({ ...stubImage(a.id, 'still cooking'), status: 'pending', file_path: '', thumb_path: '' });
+    const shown = await (await imagesRoute.GET(new Request('http://localhost/api/images?status=shown'))).json();
+    expect(shown.images.some((img: any) => img.id === pending.id)).toBe(true);
+    expect(shown.images.some((img: any) => img.status === 'error')).toBe(false);
+    expect(shown.error_count).toBe(1);
+
+    const cleared = await imagesRoute.DELETE(new Request('http://localhost/api/images?status=error', { method: 'DELETE' }));
+    const body = await cleared.json();
+    expect(cleared.status).toBe(200);
+    expect(body.deleted).toBe(1);
+    const after = await (await imagesRoute.GET(new Request('http://localhost/api/images?status=all'))).json();
+    expect(after.error_count).toBe(0);
+    expect(after.images.some((img: any) => img.status === 'error')).toBe(false);
+    expect(db.getImage(pending.id).status).toBe('pending');
   });
 
   it('paginates with limit and offset', async () => {
