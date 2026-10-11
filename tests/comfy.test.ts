@@ -4,7 +4,24 @@ import { createServer, type Server } from 'http';
 import { join } from 'path';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'fs';
 import { vi } from 'vitest';
-import { DEFAULT_NEGATIVE, comfyFamily, prepareEditWorkflow, prepareGenerateWorkflow, prepareRedrawWorkflow, resolveDenoise, comfyStrengthHint } from '../app/lib/providers/comfy/workflow';
+import { DEFAULT_NEGATIVE, parseComfyApiGraph, prepareEditWorkflow, prepareGenerateWorkflow, resolveDenoise, comfyStrengthHint, type ComfyGraph } from '../app/lib/providers/comfy/workflow';
+import { canvasToApiGraph, suggestWorkflowCaps } from '../app/lib/providers/comfy/ui-workflow';
+
+function fixtureGraph(name: string): ComfyGraph {
+  return JSON.parse(readFileSync(join(process.cwd(), 'tests/fixtures/comfy', name), 'utf8'));
+}
+
+function namedWorkflow(name: string, graph: ComfyGraph, capabilities: Array<'image.generate' | 'image.edit'>) {
+  return { id: name, name, graph_json: JSON.stringify(graph), capabilities };
+}
+
+function animaRedraw(): ComfyGraph {
+  const graph = fixtureGraph('anima.json');
+  graph['80'] = { class_type: 'LoadImage', inputs: { image: 'placeholder.png' } };
+  graph['82'] = { class_type: 'VAEEncode', inputs: { pixels: ['80', 0], vae: ['2', 0] } };
+  graph['6'].inputs.latent_image = ['82', 0];
+  return graph;
+}
 
 const TEST_DATA_DIR = join(process.cwd(), 'tests', '.tmp-comfy');
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -157,13 +174,14 @@ describe('comfyui qwen image 2.1', () => {
       label: 'Qwen',
       base_url: server.url,
       extra: { seed: '11', steps: '8' },
-      models: [
-        { model: 'qwen-image-2.1', capabilities: ['image.generate', 'image.edit'] },
-        { model: 'anima', capabilities: ['image.generate', 'image.edit'] },
+      models: [],
+      workflows: [
+        namedWorkflow('qwen', fixtureGraph('qwen-image.json'), ['image.generate']),
+        namedWorkflow('qwen-edit', fixtureGraph('qwen-image-edit.json'), ['image.edit']),
       ],
     });
-    vendors.setBinding('image.generate', vendor.id, 'qwen-image-2.1');
-    vendors.setBinding('image.edit', vendor.id, 'qwen-image-2.1');
+    vendors.setBinding('image.generate', vendor.id, 'qwen');
+    vendors.setBinding('image.edit', vendor.id, 'qwen-edit');
   });
 
   afterAll(async () => {
@@ -173,8 +191,16 @@ describe('comfyui qwen image 2.1', () => {
     }
   });
 
-  it('keeps the tested generate graph and only fills the positive prompt by default', () => {
+  it('rejects the canvas file and accepts an API graph', () => {
+    expect(() => parseComfyApiGraph(JSON.stringify({ id: 'x', nodes: [], links: [] }))).toThrow(/画布/);
+    expect(() => parseComfyApiGraph('')).toThrow(/空/);
+    const graph = parseComfyApiGraph(JSON.stringify(fixtureGraph('qwen-image.json')));
+    expect(graph['66'].inputs.unet_name).toBe('qwen_image_2.1_int8_convrot.safetensors');
+  });
+
+  it('keeps the pasted generate graph and only fills the positive prompt by default', () => {
     const prepared = prepareGenerateWorkflow({
+      graph: fixtureGraph('qwen-image.json'),
       positive: 'a red fox',
       width: 1024,
       height: 576,
@@ -198,6 +224,7 @@ describe('comfyui qwen image 2.1', () => {
 
   it('replaces the negative prompt only when one is given', () => {
     const prepared = prepareGenerateWorkflow({
+      graph: fixtureGraph('qwen-image.json'),
       positive: 'a red fox',
       negative: 'blurry hands',
       width: 512,
@@ -210,12 +237,14 @@ describe('comfyui qwen image 2.1', () => {
     expect(prepared.graph['70'].inputs.steps).toBe(6);
   });
 
-  it('edit graph keeps the same weights and feeds the reference image into Qwen Image 2.1', () => {
+  it('reference edit keeps the pasted denoise and feeds the image into Qwen Image 2.1', () => {
     const prepared = prepareEditWorkflow({
+      graph: fixtureGraph('qwen-image-edit.json'),
       positive: 'make the coat red',
       imageName: 'uploaded.png',
       resolution: 1024,
       seed: 3,
+      denoise: 0.85,
     });
     expect(prepared.graph['80'].inputs.image).toBe('uploaded.png');
     expect(prepared.graph['81'].inputs.prompt).toBe('make the coat red');
@@ -235,33 +264,35 @@ describe('comfyui qwen image 2.1', () => {
     expect(prepared.graph['69']).toBeUndefined();
   });
 
-  it('redraw keeps the source pixels and opens room for new clothes or objects', () => {
-    const prepared = prepareRedrawWorkflow({
-      positive: 'a red coat',
+  it('applies denoise only when the pasted edit graph has no reference encoder', () => {
+    const prepared = prepareEditWorkflow({
+      graph: animaRedraw(),
+      positive: '1girl, red coat',
       imageName: 'uploaded.png',
-      denoise: 0.85,
-      seed: 3,
+      denoise: 0.6,
+      seed: 4,
     });
+    expect(prepared.graph['9'].inputs.unet_name).toBe('Anima-2.9B-preview-v1.safetensors');
     expect(prepared.graph['80'].inputs.image).toBe('uploaded.png');
-    expect(prepared.graph['82'].class_type).toBe('VAEEncode');
-    expect(prepared.graph['82'].inputs.vae).toEqual(['63', 0]);
-    expect(prepared.graph['70'].inputs.latent_image).toEqual(['82', 0]);
-    expect(prepared.graph['70'].inputs.denoise).toBe(0.85);
-    expect(prepared.graph['67'].inputs.text).toBe('a red coat');
-    expect(prepared.graph['70'].inputs.steps).toBe(20);
+    expect(prepared.graph['82'].inputs.vae).toEqual(['2', 0]);
+    expect(prepared.graph['6'].inputs.latent_image).toEqual(['82', 0]);
+    expect(prepared.graph['6'].inputs.denoise).toBe(0.6);
+    expect(prepared.graph['6'].inputs.steps).toBe(32);
+    expect(() => prepareEditWorkflow({
+      graph: fixtureGraph('anima.json'),
+      positive: '1girl',
+      imageName: 'uploaded.png',
+    })).toThrow(/加载图像/);
   });
 
-  it('builds the anima graph from the qwen image clip and an anima unet', () => {
-    expect(comfyFamily('anima')).toBe('anima');
-    expect(comfyFamily('anima-turbo-v1.0.safetensors')).toBe('anima');
-    expect(comfyFamily('qwen-image-2.1')).toBe('qwen');
+  it('fills a pasted anima graph without swapping its weights', () => {
     const prepared = prepareGenerateWorkflow({
+      graph: fixtureGraph('anima.json'),
       positive: '1girl, silver hair',
       width: 832,
       height: 1216,
       batch: 1,
       seed: 7,
-      model: 'anima',
     });
     expect(prepared.graph['1'].inputs).toMatchObject({
       clip_name: 'qwen_3_06b_base.safetensors',
@@ -282,31 +313,12 @@ describe('comfyui qwen image 2.1', () => {
     expect(Object.values(prepared.graph).some((node) => node.class_type === 'TextEncodeQwenImage21')).toBe(false);
   });
 
-  it('redraws anima from the source image instead of the qwen reference encoder', () => {
-    const prepared = prepareRedrawWorkflow({
-      positive: '1girl, red coat',
-      imageName: 'uploaded.png',
-      denoise: 0.6,
-      seed: 4,
-      model: 'Anima-2.9B-preview-v1.safetensors',
-      unetName: 'Anima-2.9B-preview-v1.safetensors',
-    });
-    expect(prepared.graph['9'].inputs.unet_name).toBe('Anima-2.9B-preview-v1.safetensors');
-    expect(prepared.graph['80'].inputs.image).toBe('uploaded.png');
-    expect(prepared.graph['82'].inputs.vae).toEqual(['2', 0]);
-    expect(prepared.graph['6'].inputs.latent_image).toEqual(['82', 0]);
-    expect(prepared.graph['6'].inputs.denoise).toBe(0.6);
-    expect(prepared.graph['6'].inputs.steps).toBe(32);
-    expect(prepared.graph['6'].inputs.sampler_name).toBe('euler');
-    expect(prepared.graph['6'].inputs.scheduler).toBe('sgm_uniform');
-  });
-
   it('maps an empty redraw strength to the recommended default', () => {
     expect(resolveDenoise('')).toBe(0.85);
     expect(resolveDenoise(undefined)).toBe(0.85);
-    expect(resolveDenoise(0)).toBeNull();
+    expect(resolveDenoise(0)).toBe(0);
     expect(resolveDenoise('0.5')).toBe(0.5);
-    expect(comfyStrengthHint(0)).toMatch(/参考图/);
+    expect(comfyStrengthHint(0)).toMatch(/几乎不改/);
     expect(comfyStrengthHint(0.85)).toMatch(/换衣服/);
     expect(comfyStrengthHint(1)).toMatch(/换姿态/);
     expect(() => resolveDenoise(1.2)).toThrow(/强度/);
@@ -350,7 +362,39 @@ describe('comfyui qwen image 2.1', () => {
     expect(done[1].n_index).toBe(2);
   });
 
-  it('uploads the source image and redraws it at the recommended denoise', async () => {
+  it('refuses to generate until a workflow is saved', async () => {
+    const comfy = vendors.listVendors().find((v: any) => v.kind === 'comfyui');
+    vendors.upsertVendor({
+      id: comfy.id,
+      kind: 'comfyui',
+      label: comfy.label,
+      base_url: comfy.base_url,
+      api_key: comfy.api_key,
+      extra: comfy.extra,
+      models: comfy.models.map((m: any) => ({ model: m.model, capabilities: m.capabilities })),
+      workflows: [],
+    });
+    const conv = db.createConversation('empty-workflow');
+    await expect(generateImages({
+      prompt: 'a small fox',
+      conversation_id: conv.id,
+    })).rejects.toThrow(/工作流/);
+    vendors.upsertVendor({
+      id: comfy.id,
+      kind: 'comfyui',
+      label: comfy.label,
+      base_url: comfy.base_url,
+      api_key: comfy.api_key,
+      extra: comfy.extra,
+      models: comfy.models.map((m: any) => ({ model: m.model, capabilities: m.capabilities })),
+      workflows: [
+        namedWorkflow('qwen', fixtureGraph('qwen-image.json'), ['image.generate']),
+        namedWorkflow('qwen-edit', fixtureGraph('qwen-image-edit.json'), ['image.edit']),
+      ],
+    });
+  });
+
+  it('uploads the source image into the pasted edit graph and keeps its denoise', async () => {
     const conv = db.createConversation('comfy-edit');
     const source = await saveImageFromBase64(TINY_PNG.toString('base64'), conv.id, 'orig', 'qwen-image-2.1', '1:1', '1k');
     const result = await editImages({
@@ -367,11 +411,10 @@ describe('comfyui qwen image 2.1', () => {
     const upload = server.hits.find((hit) => hit.url.startsWith('/upload/image'));
     expect(upload?.raw).toContain('filename=');
     expect(editHit.body.prompt['80'].inputs.image).toBe('uploaded.png');
-    expect(editHit.body.prompt['82'].class_type).toBe('VAEEncode');
-    expect(editHit.body.prompt['67'].inputs.text).toBe('make the coat red');
-    expect(editHit.body.prompt['71'].inputs.text).toBe('extra fingers');
-    expect(editHit.body.prompt['70'].inputs.denoise).toBe(0.85);
-    expect(editHit.body.prompt['70'].inputs.latent_image).toEqual(['82', 0]);
+    expect(editHit.body.prompt['81'].inputs.prompt).toBe('make the coat red');
+    expect(editHit.body.prompt['81'].inputs.negative_prompt).toBe('extra fingers');
+    expect(editHit.body.prompt['70'].inputs.denoise).toBe(1);
+    expect(editHit.body.prompt['82']).toBeUndefined();
     const done = await untilDone(db.getImage, [result.images[0].id]);
     expect(done[0].status).toBe('completed');
     expect(done[0].parent_image_id).toBe(source.id);
@@ -396,10 +439,23 @@ describe('comfyui qwen image 2.1', () => {
     expect(queuePost.some((hit) => hit.body?.delete?.[0] === 'not-running')).toBe(true);
   });
 
-  it('submits anima for generate and redraw, and refuses the qwen reference edit', async () => {
+  it('submits whatever generate and edit graphs are stored', async () => {
     const comfy = vendors.listVendors().find((v: any) => v.kind === 'comfyui');
+    vendors.upsertVendor({
+      id: comfy.id,
+      kind: 'comfyui',
+      label: comfy.label,
+      base_url: comfy.base_url,
+      api_key: comfy.api_key,
+      extra: comfy.extra,
+      models: comfy.models.map((m: any) => ({ model: m.model, capabilities: m.capabilities })),
+      workflows: [
+        namedWorkflow('anima', fixtureGraph('anima.json'), ['image.generate']),
+        namedWorkflow('anima-edit', animaRedraw(), ['image.edit']),
+      ],
+    });
     vendors.setBinding('image.generate', comfy.id, 'anima');
-    vendors.setBinding('image.edit', comfy.id, 'anima');
+    vendors.setBinding('image.edit', comfy.id, 'anima-edit');
     const conv = db.createConversation('anima');
     const result = await generateImages({
       prompt: '1girl, silver hair',
@@ -418,13 +474,6 @@ describe('comfyui qwen image 2.1', () => {
     expect(done[0].status).toBe('completed');
 
     const source = await saveImageFromBase64(TINY_PNG.toString('base64'), conv.id, 'orig', 'anima', '1:1', '1k');
-    await expect(editImages({
-      prompt: '1girl, red coat',
-      image_id: source.id,
-      conversation_id: conv.id,
-      denoise: 0,
-    })).rejects.toThrow(/Anima/);
-
     const edited = await editImages({
       prompt: '1girl, red coat',
       image_id: source.id,
@@ -435,10 +484,161 @@ describe('comfyui qwen image 2.1', () => {
     expect(editHit.body.prompt['82'].class_type).toBe('VAEEncode');
     expect(editHit.body.prompt['6'].inputs.denoise).toBe(0.6);
     expect(editHit.body.prompt['6'].inputs.latent_image).toEqual(['82', 0]);
+    expect(editHit.body.prompt['80'].inputs.image).toBe('uploaded.png');
     const editDone = await untilDone(db.getImage, [edited.images[0].id]);
     expect(editDone[0].status).toBe('completed');
+  });
 
-    vendors.setBinding('image.generate', comfy.id, 'qwen-image-2.1');
-    vendors.setBinding('image.edit', comfy.id, 'qwen-image-2.1');
+  it('lets 当前使用 pick a workflow name even when diffusion filenames are still listed', async () => {
+    const bindingsApi = await import('../app/api/bindings/route');
+    const comfy = vendors.listVendors().find((v: any) => v.kind === 'comfyui');
+    vendors.upsertVendor({
+      id: comfy.id,
+      kind: 'comfyui',
+      label: comfy.label,
+      base_url: comfy.base_url,
+      api_key: comfy.api_key,
+      extra: comfy.extra,
+      models: [{ model: 'qwen_image_2.1_turbo_int8_convrot.safetensors', capabilities: ['image.generate', 'image.edit'] }],
+      workflows: [
+        namedWorkflow('qwen-2.1-turbo', fixtureGraph('qwen-image.json'), ['image.generate', 'image.edit']),
+      ],
+    });
+    const ok = await bindingsApi.POST(new Request('http://localhost/api/bindings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ capability: 'image.generate', vendor_id: comfy.id, model: 'qwen-2.1-turbo' }),
+    }));
+    expect(ok.status).toBe(200);
+    const missing = await bindingsApi.POST(new Request('http://localhost/api/bindings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ capability: 'image.generate', vendor_id: comfy.id, model: 'not-saved' }),
+    }));
+    expect(missing.status).toBe(400);
+  });
+
+  it('converts a ComfyUI canvas file and skips the seed control widget', () => {
+    const graph = canvasToApiGraph({
+      nodes: [
+        { id: 1, type: 'UNETLoader', widgets_values: ['a.safetensors', 'default'], inputs: [] },
+        {
+          id: 2,
+          type: 'KSampler',
+          widgets_values: [7, 'randomize', 8, 1, 'euler', 'simple', 0.85],
+          inputs: [
+            { name: 'model', link: 1 },
+            { name: 'positive', link: 2 },
+            { name: 'negative', link: 3 },
+            { name: 'latent_image', link: 4 },
+          ],
+        },
+        { id: 3, type: 'Cache', widgets_values: ['auto', 'default'], inputs: [{ name: 'model', link: 5 }] },
+        { id: 9, type: 'Note', widgets_values: ['ignore'], inputs: [] },
+      ],
+      links: [
+        [1, 1, 0, 2, 0, 'MODEL'],
+        [2, 1, 0, 2, 1, 'CONDITIONING'],
+        [3, 1, 0, 2, 2, 'CONDITIONING'],
+        [4, 1, 0, 2, 3, 'LATENT'],
+        [5, 1, 0, 3, 0, 'MODEL'],
+      ],
+    }, {
+      UNETLoader: {
+        input: { required: { unet_name: [['a.safetensors']], weight_dtype: [['default']] } },
+        input_order: { required: ['unet_name', 'weight_dtype'] },
+      },
+      KSampler: {
+        input: {
+          required: {
+            model: ['MODEL'],
+            seed: ['INT', { control_after_generate: true }],
+            steps: ['INT'],
+            cfg: ['FLOAT'],
+            sampler_name: [['euler']],
+            scheduler: [['simple']],
+            positive: ['CONDITIONING'],
+            negative: ['CONDITIONING'],
+            latent_image: ['LATENT'],
+            denoise: ['FLOAT'],
+          },
+        },
+        input_order: { required: ['model', 'seed', 'steps', 'cfg', 'sampler_name', 'scheduler', 'positive', 'negative', 'latent_image', 'denoise'] },
+      },
+      Cache: {
+        input: { required: { model: ['MODEL'], device: ['COMBO', {}], dtype: ['COMBO', {}] } },
+        input_order: { required: ['model', 'device', 'dtype'] },
+      },
+    });
+    expect(graph['9']).toBeUndefined();
+    expect(graph['1'].inputs).toMatchObject({ unet_name: 'a.safetensors', weight_dtype: 'default' });
+    expect(graph['2'].inputs.seed).toBe(7);
+    expect(graph['2'].inputs.steps).toBe(8);
+    expect(graph['2'].inputs.sampler_name).toBe('euler');
+    expect(graph['2'].inputs.denoise).toBe(0.85);
+    expect(graph['2'].inputs.model).toEqual(['1', 0]);
+    expect(graph['3'].inputs).toMatchObject({ device: 'auto', dtype: 'default', model: ['1', 0] });
+    expect(suggestWorkflowCaps(graph)).toEqual(['image.generate', 'image.edit']);
+  });
+
+  it('imports a canvas workflow saved on ComfyUI', async () => {
+    const canvas = {
+      nodes: [{ id: 1, type: 'UNETLoader', widgets_values: ['turbo.safetensors', 'default'], inputs: [] }],
+      links: [],
+    };
+    const info = {
+      UNETLoader: {
+        input: { required: { unet_name: [['turbo.safetensors']], weight_dtype: [['default']] } },
+        input_order: { required: ['unet_name', 'weight_dtype'] },
+      },
+    };
+    const remote = createServer((req, res) => {
+      const url = req.url || '';
+      if (url.startsWith('/api/userdata') && url.includes('dir=workflows')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(['demo.json']));
+        return;
+      }
+      if (url.startsWith('/api/userdata/')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(canvas));
+        return;
+      }
+      if (url.startsWith('/object_info/')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(info));
+        return;
+      }
+      res.writeHead(404);
+      res.end('{}');
+    });
+    await new Promise<void>((resolve) => remote.listen(0, '127.0.0.1', () => resolve()));
+    const addr = remote.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    try {
+      const route = await import('../app/api/vendors/comfy-workflows/route');
+      const comfy = vendors.listVendors().find((v: any) => v.kind === 'comfyui');
+      const listed = await route.POST(new Request('http://localhost/api/vendors/comfy-workflows', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ vendor_id: comfy.id, base_url: `http://127.0.0.1:${port}` }),
+      }));
+      const listBody = await listed.json();
+      expect(listed.status).toBe(200);
+      expect(listBody.workflows[0]).toMatchObject({ name: 'demo', capabilities: ['image.generate', 'image.edit'] });
+      const imported = await route.POST(new Request('http://localhost/api/vendors/comfy-workflows', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ vendor_id: comfy.id, base_url: `http://127.0.0.1:${port}`, names: ['demo'] }),
+      }));
+      const importedBody = await imported.json();
+      expect(imported.status).toBe(200);
+      expect(importedBody.imported).toEqual(['demo']);
+      const again = vendors.listVendors().find((v: any) => v.id === comfy.id);
+      const row = again.workflows.find((item: any) => item.name === 'demo');
+      expect(JSON.parse(row.graph_json)['1'].inputs.unet_name).toBe('turbo.safetensors');
+    } finally {
+      await new Promise<void>((resolve) => remote.close(() => resolve()));
+    }
   });
 });

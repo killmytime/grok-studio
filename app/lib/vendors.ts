@@ -1,5 +1,6 @@
 import { getDb, getSetting } from './db';
 import { getIntegration, type Capability } from './integrations/catalog';
+import { assertComfyApiGraph } from './providers/comfy/workflow';
 
 export interface VendorModel {
   id: string;
@@ -7,6 +8,13 @@ export interface VendorModel {
   model: string;
   capabilities: Capability[];
   extra?: Record<string, unknown> | null;
+}
+
+export interface ComfyWorkflowRecord {
+  id: string;
+  name: string;
+  graph_json: string;
+  capabilities: Array<'image.generate' | 'image.edit'>;
 }
 
 export interface Vendor {
@@ -17,6 +25,7 @@ export interface Vendor {
   api_key: string;
   extra: Record<string, unknown>;
   models: VendorModel[];
+  workflows: ComfyWorkflowRecord[];
   created_at: string;
   updated_at: string;
 }
@@ -40,6 +49,71 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+const COMFY_CAPS = ['image.generate', 'image.edit'] as const;
+
+export function listComfyWorkflows(vendorId: string): ComfyWorkflowRecord[] {
+  const rows = getDb().prepare(
+    `SELECT id, name, graph_json, capabilities FROM comfy_workflows WHERE vendor_id = ? ORDER BY name`
+  ).all(vendorId) as Array<{ id: string; name: string; graph_json: string; capabilities: string }>;
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    graph_json: row.graph_json || '',
+    capabilities: parseJson<ComfyWorkflowRecord['capabilities']>(row.capabilities, []),
+  }));
+}
+
+export function findComfyWorkflow(vendorId: string, idOrName: string): ComfyWorkflowRecord | undefined {
+  const all = listComfyWorkflows(vendorId);
+  return all.find((row) => row.id === idOrName) || all.find((row) => row.name === idOrName);
+}
+
+function normalizeComfyWorkflows(rows: ComfyWorkflowRecord[]): ComfyWorkflowRecord[] {
+  const names = new Set<string>();
+  const ids = new Set<string>();
+  const out: ComfyWorkflowRecord[] = [];
+  for (const row of rows || []) {
+    const name = String(row?.name || '').trim();
+    if (!name) throw new Error('工作流要有名字');
+    if (name.includes('::')) throw new Error(`「${name}」的名字里不能有 ::`);
+    if (names.has(name)) throw new Error(`工作流名字重复：${name}`);
+    names.add(name);
+    const id = String(row?.id || '').trim() || crypto.randomUUID();
+    if (ids.has(id)) throw new Error(`工作流编号重复：${name}`);
+    ids.add(id);
+    const rawCaps = Array.isArray(row?.capabilities) ? row.capabilities : [];
+    const capabilities = COMFY_CAPS.filter((cap) => rawCaps.includes(cap));
+    if (capabilities.length === 0) throw new Error(`「${name}」至少勾选生图或改图`);
+    const graph = String(row?.graph_json || '');
+    if (!graph.trim()) throw new Error(`「${name}」还没有 JSON`);
+    assertComfyApiGraph(graph);
+    out.push({ id, name, graph_json: graph, capabilities: [...capabilities] });
+  }
+  return out;
+}
+
+function saveComfyWorkflows(vendorId: string, workflows: ComfyWorkflowRecord[]) {
+  const normalized = normalizeComfyWorkflows(workflows);
+  const db = getDb();
+  const previous = listComfyWorkflows(vendorId);
+  const replace = db.transaction(() => {
+    db.prepare(`DELETE FROM comfy_workflows WHERE vendor_id = ?`).run(vendorId);
+    const insert = db.prepare(`
+      INSERT INTO comfy_workflows (id, vendor_id, name, graph_json, capabilities)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    for (const row of normalized) {
+      insert.run(row.id, vendorId, row.name, row.graph_json, JSON.stringify(row.capabilities));
+    }
+    const rename = db.prepare(`UPDATE capability_bindings SET model = ? WHERE vendor_id = ? AND model = ?`);
+    for (const row of normalized) {
+      const prev = previous.find((item) => item.id === row.id);
+      if (prev && prev.name !== row.name) rename.run(row.name, vendorId, prev.name);
+    }
+  });
+  replace();
+}
+
 function mapVendor(row: any, models: VendorModel[]): Vendor {
   return {
     id: row.id,
@@ -49,6 +123,7 @@ function mapVendor(row: any, models: VendorModel[]): Vendor {
     api_key: row.api_key || '',
     extra: parseJson(row.extra_json, {}),
     models,
+    workflows: listComfyWorkflows(row.id),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -87,10 +162,12 @@ export function upsertVendor(input: {
   api_key?: string;
   extra?: Record<string, unknown>;
   models?: Array<{ model: string; capabilities: Capability[]; extra?: Record<string, unknown> }>;
+  workflows?: ComfyWorkflowRecord[];
 }): Vendor {
   const db = getDb();
   const kind = getIntegration(input.kind).id;
   const id = input.id || (kind === 'grok' ? 'grok' : crypto.randomUUID());
+  const workflows = input.workflows ? normalizeComfyWorkflows(input.workflows) : undefined;
   const ts = nowIso();
   const existing = db.prepare(`SELECT id FROM vendors WHERE id = ?`).get(id) as any;
   if (existing) {
@@ -116,12 +193,15 @@ export function upsertVendor(input: {
     }
   }
 
+  if (workflows) saveComfyWorkflows(id, workflows);
+
   return getVendor(id)!;
 }
 
 export function deleteVendor(id: string): boolean {
   const db = getDb();
   db.prepare(`DELETE FROM capability_bindings WHERE vendor_id = ?`).run(id);
+  db.prepare(`DELETE FROM comfy_workflows WHERE vendor_id = ?`).run(id);
   db.prepare(`DELETE FROM vendor_models WHERE vendor_id = ?`).run(id);
   const result = db.prepare(`DELETE FROM vendors WHERE id = ?`).run(id);
   return result.changes > 0;
@@ -184,36 +264,24 @@ export function defaultModelsForKind(kind: string): Array<{ model: string; capab
   return models;
 }
 
-function ensureComfyDefaultModels(vendor: Vendor): Vendor {
-  let current = vendor;
-  for (const model of defaultModelsForKind('comfyui')) {
-    if (current.models.some((row) => row.model === model.model)) continue;
-    current = addOrReplaceVendorModel(current.id, model);
-  }
-  return current;
-}
-
 /**
- * First boot with COMFY_BASE_URL creates the ComfyUI vendor and points 生图/改图 at qwen-image-2.1.
- * Later restarts leave the URL and bindings alone, and put back a missing qwen-image-2.1 or anima row.
+ * First boot with COMFY_BASE_URL creates the ComfyUI vendor.
+ * Workflows stay empty until the user adds named JSON and references one under 当前使用.
+ * Later restarts leave the URL, bindings, and workflow list alone.
  */
 export function ensureComfyVendor(): Vendor | undefined {
   const base = (process.env.COMFY_BASE_URL || '').trim();
-  let existing = listVendors().find((v) => getIntegration(v.kind).id === 'comfyui');
-  if (!existing && !base) return undefined;
-  if (!existing) {
-    existing = upsertVendor({
-      id: 'comfyui',
-      kind: 'comfyui',
-      label: 'ComfyUI',
-      base_url: base,
-      api_key: '',
-      models: defaultModelsForKind('comfyui'),
-    });
-    setBinding('image.generate', existing.id, 'qwen-image-2.1');
-    setBinding('image.edit', existing.id, 'qwen-image-2.1');
-  }
-  return ensureComfyDefaultModels(existing);
+  const existing = listVendors().find((v) => getIntegration(v.kind).id === 'comfyui');
+  if (existing || !base) return existing;
+  return upsertVendor({
+    id: 'comfyui',
+    kind: 'comfyui',
+    label: 'ComfyUI',
+    base_url: base,
+    api_key: '',
+    models: [],
+    workflows: [],
+  });
 }
 
 /** Ensure a Grok vendor row exists so the UI has the baseline. Does not create bindings (legacy settings stay in charge until the UI assigns). */

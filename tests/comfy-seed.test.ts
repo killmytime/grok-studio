@@ -27,33 +27,26 @@ describe('COMFY_BASE_URL seed', () => {
     }
   });
 
-  it('seeds ComfyUI once and binds generate and edit to qwen-image-2.1', async () => {
+  it('seeds ComfyUI once with an empty workflow list and leaves bindings alone', async () => {
     const first = await (await settingsApi.GET()).json();
     const comfy = first.vendors.find((v: any) => v.kind === 'comfyui');
     expect(comfy.base_url).toBe('http://comfy.example:8188/');
-    expect(comfy.models.map((m: any) => m.model).sort()).toEqual(['anima', 'qwen-image-2.1']);
-    expect(first.bindings.find((b: any) => b.capability === 'image.generate')).toMatchObject({
-      vendor_id: 'comfyui',
-      model: 'qwen-image-2.1',
-    });
-    expect(first.bindings.find((b: any) => b.capability === 'image.edit')).toMatchObject({
-      vendor_id: 'comfyui',
-      model: 'qwen-image-2.1',
-    });
-    expect(first.active.generate.integration).toBe('comfyui');
-    expect(first.resolved_image_generate_base_url).toBe('http://comfy.example:8188');
-    expect(first.resolved_image_edit_base_url).toBe('http://comfy.example:8188');
+    expect(comfy.models).toEqual([]);
+    expect(comfy.workflows).toEqual([]);
+    expect(first.bindings.filter((b: any) => b.vendor_id === 'comfyui')).toEqual([]);
+    expect(first.active.generate.integration).not.toBe('comfyui');
 
     process.env.COMFY_BASE_URL = 'http://10.0.0.8:8188';
     const second = await (await settingsApi.GET()).json();
     const again = second.vendors.find((v: any) => v.kind === 'comfyui');
     expect(again.base_url).toBe('http://comfy.example:8188/');
-    expect(second.bindings.filter((b: any) => b.capability === 'image.generate')).toHaveLength(1);
+    expect(again.workflows).toEqual([]);
   });
 
-  it('puts qwen-image-2.1 and anima back without moving the bindings', async () => {
+  it('keeps named workflows and follows a rename in the binding', async () => {
     const vendors = await import('../app/lib/vendors');
     const comfy = vendors.listVendors().find((v) => v.kind === 'comfyui')!;
+    const graph = JSON.stringify({ '1': { class_type: 'KSampler', inputs: { seed: 1 } } });
     vendors.upsertVendor({
       id: comfy.id,
       kind: 'comfyui',
@@ -61,12 +54,26 @@ describe('COMFY_BASE_URL seed', () => {
       base_url: comfy.base_url,
       api_key: comfy.api_key,
       extra: comfy.extra,
-      models: [{ model: 'anima-turbo-v1.0.safetensors', capabilities: ['image.generate'] }],
+      models: [],
+      workflows: [{ id: 'wf-turbo', name: 'turbo', graph_json: graph, capabilities: ['image.generate', 'image.edit'] }],
+    });
+    vendors.setBinding('image.generate', comfy.id, 'turbo');
+    vendors.setBinding('image.edit', comfy.id, 'turbo');
+    vendors.upsertVendor({
+      id: comfy.id,
+      kind: 'comfyui',
+      label: comfy.label,
+      base_url: comfy.base_url,
+      api_key: comfy.api_key,
+      extra: comfy.extra,
+      models: [],
+      workflows: [{ id: 'wf-turbo', name: 'qwen-2.1-turbo', graph_json: graph, capabilities: ['image.generate'] }],
     });
     const again = await (await settingsApi.GET()).json();
-    const models = again.vendors.find((v: any) => v.kind === 'comfyui').models.map((m: any) => m.model);
-    expect(models).toEqual(expect.arrayContaining(['qwen-image-2.1', 'anima', 'anima-turbo-v1.0.safetensors']));
-    expect(again.bindings.find((b: any) => b.capability === 'image.generate').model).toBe('qwen-image-2.1');
-    expect(again.bindings.find((b: any) => b.capability === 'image.edit').model).toBe('qwen-image-2.1');
+    const row = again.vendors.find((v: any) => v.kind === 'comfyui');
+    expect(row.workflows.map((item: any) => item.name)).toEqual(['qwen-2.1-turbo']);
+    expect(again.bindings.find((b: any) => b.capability === 'image.generate').model).toBe('qwen-2.1-turbo');
+    expect(again.bindings.find((b: any) => b.capability === 'image.edit').model).toBe('qwen-2.1-turbo');
+    expect(again.active.edit.comfyRedraw).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { comfyRoot, type CapabilityBackend } from '../../backends';
-import { getBinding, getVendor, listVendors } from '../../vendors';
+import { findComfyWorkflow, getBinding, getVendor, listVendors } from '../../vendors';
 import { addImage, getImage, listImagesByJob, updateImage } from '../../db';
 import { canonicalIntegrationId } from '../../integrations/catalog';
 import { finalizePendingImage, getImageFilePath } from '../../image';
@@ -18,7 +18,7 @@ import {
   submitPrompt,
   uploadImage,
 } from './client';
-import { comfyFamily, prepareEditWorkflow, prepareGenerateWorkflow, prepareRedrawWorkflow, resolveDenoise, type PreparedWorkflow } from './workflow';
+import { parseComfyApiGraph, prepareEditWorkflow, prepareGenerateWorkflow, resolveDenoise, type ComfyGraph, type PreparedWorkflow } from './workflow';
 
 const inflight = new Map<string, AbortController>();
 const finalizing = new Map<string, Promise<void>>();
@@ -54,9 +54,23 @@ export function cookieForComfy(baseUrl: string): string {
   return String(comfyVendor(baseUrl)?.extra?.cookie || '').trim();
 }
 
-function unetFromModel(model: string): string | undefined {
-  if (/\.(safetensors|gguf|sft|pt)$/i.test(model)) return model;
-  return undefined;
+function storedGraph(baseUrl: string, modelName: string, slot: 'generate' | 'edit'): { graph: ComfyGraph; name: string } {
+  const vendor = comfyVendor(baseUrl);
+  if (!vendor) throw new ComfyError('ComfyUI 供应商未配置', 400);
+  const which = slot === 'generate' ? '生图' : '改图';
+  const cap = slot === 'generate' ? 'image.generate' : 'image.edit';
+  const name = String(modelName || '').trim();
+  if (!name) {
+    throw new ComfyError(`还没有为${which}引用工作流。到设置的「当前使用」里选一套。`, 400);
+  }
+  const found = findComfyWorkflow(vendor.id, name);
+  if (!found) {
+    throw new ComfyError(`${which}引用的「${name}」不在工作流列表里。到设置里添加这套 JSON，再在「当前使用」里选它。`, 400);
+  }
+  if (!found.capabilities.includes(cap)) {
+    throw new ComfyError(`「${found.name}」没有勾选${which}`, 400);
+  }
+  return { graph: parseComfyApiGraph(found.graph_json), name: found.name };
 }
 
 function resolutionSide(resolution: string): number {
@@ -219,7 +233,7 @@ function pendingRows(opts: {
 function asComfyError(e: unknown): ComfyError {
   if (e instanceof ComfyError) return e;
   const message = e instanceof Error ? e.message : 'ComfyUI 失败';
-  const status = /必填|工作流|强度/.test(message) ? 400 : 502;
+  const status = /必填|工作流|强度|JSON|API|画布/.test(message) ? 400 : 502;
   return new ComfyError(message, status);
 }
 
@@ -242,8 +256,12 @@ export async function submitComfyGenerate(opts: {
   const apiKey = opts.backend.apiKey || apiKeyForComfy(baseUrl);
   const cookie = cookieForComfy(baseUrl);
   let prepared: PreparedWorkflow;
+  let workflowName = opts.backend.model || 'comfy';
   try {
+    const stored = storedGraph(baseUrl, opts.backend.model, 'generate');
+    workflowName = stored.name;
     prepared = prepareGenerateWorkflow({
+      graph: stored.graph,
       positive: opts.prompt,
       negative: opts.negative_prompt,
       width: dims.width,
@@ -251,8 +269,6 @@ export async function submitComfyGenerate(opts: {
       batch: n,
       seed: optionalInt(extra.seed),
       steps: optionalInt(extra.steps),
-      unetName: unetFromModel(opts.backend.model),
-      model: opts.backend.model,
     });
   } catch (e) {
     throw asComfyError(e);
@@ -264,7 +280,7 @@ export async function submitComfyGenerate(opts: {
     count: n,
     conversationId: opts.conversation_id,
     prompt: opts.prompt,
-    model: opts.backend.model || 'qwen-image-2.1',
+    model: workflowName,
     aspect,
     resolution,
     kind: 'generate',
@@ -300,7 +316,7 @@ export async function submitComfyEdit(opts: {
   const resolution = opts.resolution || '1k';
   const side = resolutionSide(resolution);
   const extra = vendorExtra('image.edit');
-  let denoise: number | null;
+  let denoise: number;
   try {
     denoise = resolveDenoise(opts.denoise !== undefined ? opts.denoise : extra.denoise);
   } catch (e) {
@@ -318,25 +334,20 @@ export async function submitComfyEdit(opts: {
     throw asComfyError(e);
   }
   let prepared: PreparedWorkflow;
+  let workflowName = opts.backend.model || 'comfy';
   try {
-    const shared = {
+    const stored = storedGraph(baseUrl, opts.backend.model, 'edit');
+    workflowName = stored.name;
+    prepared = prepareEditWorkflow({
+      graph: stored.graph,
       positive: opts.prompt,
       negative: opts.negative_prompt,
       imageName: uploaded,
+      resolution: side,
       seed: optionalInt(extra.seed),
       steps: optionalInt(extra.steps),
-      unetName: unetFromModel(opts.backend.model),
-    };
-    if (comfyFamily(opts.backend.model) === 'anima') {
-      if (denoise == null) {
-        throw new ComfyError('Anima 没有 Qwen 的参考图节点，改图强度要大于 0', 400);
-      }
-      prepared = prepareRedrawWorkflow({ ...shared, denoise, model: opts.backend.model });
-    } else {
-      prepared = denoise == null
-        ? prepareEditWorkflow({ ...shared, resolution: side })
-        : prepareRedrawWorkflow({ ...shared, denoise, model: opts.backend.model });
-    }
+      denoise,
+    });
   } catch (e) {
     throw asComfyError(e);
   }
@@ -344,13 +355,14 @@ export async function submitComfyEdit(opts: {
   const aspect = opts.source.width && opts.source.height
     ? nearestAspect(opts.source.width, opts.source.height)
     : (opts.aspect_ratio || '1:1');
+  const referenceEdit = Object.values(prepared.graph).some((node) => node.class_type === 'TextEncodeQwenImage21');
   const images = pendingRows({
     promptId,
     prepared,
     count: 1,
     conversationId: opts.conversation_id,
     prompt: opts.prompt,
-    model: opts.backend.model || 'qwen-image-2.1',
+    model: workflowName,
     aspect,
     resolution,
     kind: 'edit',
@@ -358,7 +370,7 @@ export async function submitComfyEdit(opts: {
     baseUrl,
     width: opts.source.width || side,
     height: opts.source.height || side,
-    denoise,
+    denoise: referenceEdit ? null : denoise,
   });
   startWatch(promptId, baseUrl, apiKey, cookie);
   return { images };

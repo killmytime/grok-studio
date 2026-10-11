@@ -4,6 +4,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { COMFY_API_EXPORT_HINT } from '@/app/lib/providers/comfy/workflow';
 import { Settings } from 'lucide-react';
 import { getIntegration, integrationsFor, type Capability, type IntegrationManifest } from '@/app/lib/integrations/catalog';
 import { ASPECT_RATIOS, GEN_COUNTS, RESOLUTIONS, normalizeResolution } from '@/app/lib/image-presets';
@@ -27,6 +29,7 @@ type Vendor = {
   api_key: string;
   extra: Record<string, unknown>;
   models: VendorModel[];
+  workflows?: Array<{ id: string; name: string; graph_json: string; capabilities: Array<'image.generate' | 'image.edit'> }>;
 };
 type Binding = { capability: Capability; vendor_id: string; model: string };
 
@@ -62,6 +65,17 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
   const [ttsMeta, setTtsMeta] = useState<Record<string, { mode?: string; default_voice?: string }>>({});
   const [cloneName, setCloneName] = useState<Record<string, string>>({});
   const [cloning, setCloning] = useState<Record<string, boolean>>({});
+  const [openWorkflow, setOpenWorkflow] = useState<Record<string, boolean>>({});
+  const [workflowListOpen, setWorkflowListOpen] = useState<Record<string, boolean>>({});
+  const [bindErr, setBindErr] = useState('');
+  const [remoteWf, setRemoteWf] = useState<Record<string, {
+    loading: boolean;
+    importing: boolean;
+    items: Array<{ filename: string; name: string; capabilities: Array<'image.generate' | 'image.edit'>; imported: boolean; error: string }>;
+    picked: Record<string, boolean>;
+    err: string;
+    note: string;
+  }>>({});
 
   useEffect(() => {
     setForm(settings);
@@ -101,12 +115,49 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
   };
 
   async function saveVendor(v: Vendor) {
-    await fetch('/api/vendors', {
+    setFetchErr((p) => ({ ...p, [v.id]: '' }));
+    const res = await fetch('/api/vendors', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(v),
     });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setFetchErr((p) => ({ ...p, [v.id]: data.error || '保存失败' }));
+      return;
+    }
+    setOpenWorkflow({});
+    setWorkflowListOpen((p) => ({ ...p, [v.id]: false }));
     await refresh();
+  }
+
+  function patchWorkflow(vendorId: string, workflowId: string, patch: Partial<NonNullable<Vendor['workflows']>[number]>) {
+    setVendors((prev) => prev.map((x) => {
+      if (x.id !== vendorId) return x;
+      return {
+        ...x,
+        workflows: (x.workflows || []).map((row) => row.id === workflowId ? { ...row, ...patch } : row),
+      };
+    }));
+  }
+
+  function readWorkflowFile(vendorId: string, workflowId: string, file: File) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result || '');
+      const guessed = file.name.replace(/\.json$/i, '').trim();
+      setVendors((prev) => prev.map((x) => {
+        if (x.id !== vendorId) return x;
+        return {
+          ...x,
+          workflows: (x.workflows || []).map((row) => {
+            if (row.id !== workflowId) return row;
+            return { ...row, graph_json: text, name: row.name.trim() || guessed };
+          }),
+        };
+      }));
+    };
+    reader.readAsText(file);
   }
 
   async function addVendor() {
@@ -186,12 +237,101 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
     patchVendor(v.id, { models: v.models.filter((m) => m.model !== model) });
   }
 
+  async function loadRemoteWorkflows(v: Vendor) {
+    setRemoteWf((p) => ({
+      ...p,
+      [v.id]: { loading: true, importing: false, items: [], picked: {}, err: '', note: '' },
+    }));
+    try {
+      const res = await fetch('/api/vendors/comfy-workflows', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vendor_id: v.id,
+          base_url: v.base_url,
+          api_key: v.api_key,
+          cookie: String(v.extra?.cookie || ''),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '读取失败');
+      const items = data.workflows || [];
+      const picked: Record<string, boolean> = {};
+      for (const item of items) {
+        if (!item.imported && !item.error) picked[item.name] = true;
+      }
+      setRemoteWf((p) => ({
+        ...p,
+        [v.id]: { loading: false, importing: false, items, picked, err: '', note: items.length ? '' : 'ComfyUI 里还没有保存的工作流' },
+      }));
+    } catch (e: any) {
+      setRemoteWf((p) => ({
+        ...p,
+        [v.id]: { loading: false, importing: false, items: [], picked: {}, err: e.message || '读取失败', note: '' },
+      }));
+    }
+  }
+
+  async function importRemoteWorkflows(v: Vendor) {
+    const slot = remoteWf[v.id];
+    const names = Object.entries(slot?.picked || {}).filter(([, on]) => on).map(([name]) => name);
+    if (!names.length) return;
+    setRemoteWf((p) => ({ ...p, [v.id]: { ...p[v.id], importing: true, err: '', note: '' } }));
+    try {
+      const res = await fetch('/api/vendors/comfy-workflows', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vendor_id: v.id,
+          base_url: v.base_url,
+          api_key: v.api_key,
+          cookie: String(v.extra?.cookie || ''),
+          names,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '导入失败');
+      const imported = new Set<string>(data.imported || []);
+      const failed = new Map<string, string>((data.failed || []).map((row: { name: string; error: string }) => [row.name, row.error]));
+      setRemoteWf((p) => {
+        const cur = p[v.id];
+        return {
+          ...p,
+          [v.id]: {
+            ...cur,
+            importing: false,
+            picked: {},
+            items: cur.items.map((item) => ({
+              ...item,
+              imported: item.imported || imported.has(item.name),
+              error: failed.get(item.name) || item.error,
+            })),
+            note: [
+              imported.size ? `已导入 ${[...imported].join('、')}` : '',
+              (data.skipped || []).length ? `已有 ${data.skipped.join('、')}` : '',
+              failed.size ? `失败 ${[...failed.values()].join('；')}` : '',
+            ].filter(Boolean).join('。 '),
+          },
+        };
+      });
+      if (imported.size) await refresh();
+    } catch (e: any) {
+      setRemoteWf((p) => ({ ...p, [v.id]: { ...p[v.id], importing: false, err: e.message || '导入失败' } }));
+    }
+  }
+
   async function bind(capability: Capability, vendor_id: string, model: string) {
-    await fetch('/api/bindings', {
+    setBindErr('');
+    const res = await fetch('/api/bindings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ capability, vendor_id, model }),
     });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBindErr(data.error || '选择失败');
+      return;
+    }
     await refresh();
   }
 
@@ -200,11 +340,16 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
   }
 
   function modelsFor(cap: Capability) {
-    return vendors.flatMap((v) =>
-      v.models
+    return vendors.flatMap((v) => {
+      if (getIntegration(v.kind).id === 'comfyui') {
+        return (v.workflows || [])
+          .filter((row) => row.capabilities.includes(cap as 'image.generate' | 'image.edit'))
+          .map((row) => ({ vendor: v, model: row.name, label: row.name }));
+      }
+      return v.models
         .filter((m) => m.capabilities.includes(cap))
-        .map((m) => ({ vendor: v, model: m.model }))
-    );
+        .map((m) => ({ vendor: v, model: m.model, label: m.model }));
+    });
   }
 
   const genVendor = vendors.find((v) => v.id === bindingFor('image.generate')?.vendor_id);
@@ -212,7 +357,7 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setOpen(true)}>
+      <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="设置" onClick={() => setOpen(true)}>
         <Settings className="w-4 h-4" />
       </Button>
       <DialogContent className="sm:max-w-[680px] bg-zinc-950 border-zinc-800 max-h-[85vh] overflow-y-auto">
@@ -376,9 +521,9 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
                       </div>
                     </details>
                   )}
-                  <div className="flex flex-wrap gap-2 items-center">
+                  {kind.id !== 'comfyui' && <div className="flex flex-wrap gap-2 items-center">
                     <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => fetchModels(v)} disabled={!!fetching[v.id] || !v.base_url}>
-                      {fetching[v.id] ? '拉取中…' : (kind.id === 'qwen3tts' ? '从 /v1/audio/voices 拉取' : kind.id === 'comfyui' ? '从 /models/diffusion_models 拉取' : '从 /v1/models 拉取')}
+                      {fetching[v.id] ? '拉取中…' : (kind.id === 'qwen3tts' ? '从 /v1/audio/voices 拉取' : '从 /v1/models 拉取')}
                     </Button>
                     <select
                       className="settings-input h-7 rounded-md bg-transparent border px-2 text-xs min-w-[160px]"
@@ -393,11 +538,183 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
                         <option key={m.id} value={m.id}>{m.id}</option>
                       ))}
                     </select>
-                  </div>
+                  </div>}
                   {fetchErr[v.id] ? <div className="text-[10px] text-red-400">{fetchErr[v.id]}</div> : null}
                   {kind.id === 'comfyui' && (
-                    <div className="text-[10px] text-zinc-500">
-                      URL 填 ComfyUI 根地址，例如 http://127.0.0.1:8188。生图和改图都绑到 qwen-image-2.1。正向写完整句子，全身用 9:16。不填高级配置也行：20 步、随机种子、改图重绘 0.85。写法见手册。
+                    <div className="space-y-2">
+                      <details
+                        className="rounded-md border border-zinc-800 px-2 py-1.5"
+                        open={!!workflowListOpen[v.id]}
+                        onToggle={(e) => {
+                          const open = (e.currentTarget as HTMLDetailsElement).open;
+                          setWorkflowListOpen((p) => p[v.id] === open ? p : { ...p, [v.id]: open });
+                        }}
+                      >
+                        <summary className="cursor-pointer select-none text-[11px] text-zinc-300">
+                          工作流 · {(v.workflows || []).length ? `${(v.workflows || []).length} 套` : '还没有'}
+                        </summary>
+                        <div className="mt-2 space-y-2">
+                      <div className="text-[10px] text-zinc-500">
+                        一套 JSON 一个名字，勾选生图、改图或两边。{COMFY_API_EXPORT_HINT} 改完点「保存此供应商」。
+                      </div>
+                      {(v.workflows || []).length === 0 && (
+                        <div className="text-[10px] text-zinc-500">还没有工作流。</div>
+                      )}
+                      {(v.workflows || []).map((row) => (
+                        <div key={row.id} className="rounded-md border border-zinc-800 p-2 space-y-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Input
+                              className="settings-input h-7 text-xs w-40"
+                              placeholder="名字，如 qwen-2.1-turbo"
+                              value={row.name}
+                              onChange={(e) => patchWorkflow(v.id, row.id, { name: e.target.value })}
+                            />
+                            {(['image.generate', 'image.edit'] as const).map((cap) => (
+                              <label key={cap} className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
+                                <input
+                                  type="checkbox"
+                                  checked={row.capabilities.includes(cap)}
+                                  onChange={() => {
+                                    const has = row.capabilities.includes(cap);
+                                    patchWorkflow(v.id, row.id, {
+                                      capabilities: has
+                                        ? row.capabilities.filter((item) => item !== cap)
+                                        : [...row.capabilities, cap],
+                                    });
+                                  }}
+                                />
+                                {CAP_LABEL[cap]}
+                              </label>
+                            ))}
+                            <button
+                              type="button"
+                              className="text-[11px] text-zinc-400 hover:text-zinc-200"
+                              onClick={() => setOpenWorkflow((prev) => ({ ...prev, [row.id]: !prev[row.id] }))}
+                            >
+                              {openWorkflow[row.id] ? '收起 JSON' : '编辑 JSON'}
+                            </button>
+                            <button
+                              type="button"
+                              className="text-[11px] text-zinc-600 hover:text-red-400"
+                              onClick={() => patchVendor(v.id, { workflows: (v.workflows || []).filter((item) => item.id !== row.id) })}
+                            >
+                              移除
+                            </button>
+                          </div>
+                          {openWorkflow[row.id] && (
+                            <div>
+                              <Textarea
+                                className="settings-input min-h-28 font-mono text-[11px]"
+                                placeholder="把 Save (API Format) 导出的 JSON 贴在这里"
+                                value={row.graph_json}
+                                onChange={(e) => patchWorkflow(v.id, row.id, { graph_json: e.target.value })}
+                              />
+                              <label className="mt-1 inline-block text-[11px] text-zinc-400">
+                                <input
+                                  type="file"
+                                  accept="application/json,.json"
+                                  className="text-[11px]"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (file) readWorkflowFile(v.id, row.id, file);
+                                  }}
+                                />
+                              </label>
+                              <div className="text-[10px] text-zinc-600">{row.graph_json.trim() ? '已填写' : '空'}</div>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs"
+                        onClick={() => {
+                          const id = crypto.randomUUID();
+                          patchVendor(v.id, {
+                            workflows: [...(v.workflows || []), {
+                              id,
+                              name: '',
+                              graph_json: '',
+                              capabilities: ['image.generate', 'image.edit'],
+                            }],
+                          });
+                          setWorkflowListOpen((prev) => ({ ...prev, [v.id]: true }));
+                          setOpenWorkflow((prev) => ({ ...prev, [id]: true }));
+                        }}
+                      >
+                        添加一套工作流
+                      </Button>
+                        </div>
+                      </details>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(['image.generate', 'image.edit'] as const).map((cap) => {
+                          const choices = (v.workflows || []).filter((row) => row.name.trim() && row.capabilities.includes(cap));
+                          const cur = bindingFor(cap);
+                          const selected = cur?.vendor_id === v.id && choices.some((row) => row.name === cur.model) ? cur.model : '';
+                          return (
+                            <Field key={cap} label={CAP_LABEL[cap]} hint={choices.length ? undefined : '先添加并保存一套'}>
+                              <select
+                                className="settings-input mt-1 w-full h-8 rounded-md bg-transparent border px-2 text-xs"
+                                value={selected}
+                                onChange={(e) => {
+                                  if (e.target.value) void bind(cap, v.id, e.target.value);
+                                }}
+                              >
+                                <option value="">{choices.length ? '选择一套' : '还没有可选的'}</option>
+                                {choices.map((row) => (
+                                  <option key={row.id} value={row.name}>{row.name}</option>
+                                ))}
+                              </select>
+                            </Field>
+                          );
+                        })}
+                      </div>
+                      {bindErr ? <div className="text-[10px] text-red-400">{bindErr}</div> : null}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void loadRemoteWorkflows(v)} disabled={!!remoteWf[v.id]?.loading}>
+                          {remoteWf[v.id]?.loading ? '读取中…' : '从 ComfyUI 导入'}
+                        </Button>
+                        <span className="text-[10px] text-zinc-500">读它自己保存的工作流，画布文件会转成 API JSON。</span>
+                      </div>
+                      {remoteWf[v.id]?.err ? <div className="text-[10px] text-red-400">{remoteWf[v.id].err}</div> : null}
+                      {(remoteWf[v.id]?.items || []).length > 0 && (
+                        <div className="space-y-1 rounded-md border border-zinc-800 p-2">
+                          {remoteWf[v.id].items.map((item) => (
+                            <label key={item.filename} className="flex items-center gap-2 text-[11px] text-zinc-300">
+                              <input
+                                type="checkbox"
+                                disabled={item.imported || !!item.error || !!remoteWf[v.id]?.importing}
+                                checked={item.imported || !!remoteWf[v.id]?.picked[item.name]}
+                                onChange={() => setRemoteWf((p) => ({
+                                  ...p,
+                                  [v.id]: {
+                                    ...p[v.id],
+                                    picked: { ...p[v.id].picked, [item.name]: !p[v.id].picked[item.name] },
+                                  },
+                                }))}
+                              />
+                              <span className="font-mono">{item.name}</span>
+                              <span className="text-zinc-500">
+                                {item.error
+                                  ? item.error
+                                  : `${item.capabilities.map((cap) => CAP_LABEL[cap]).join('、')}${item.imported ? ' · 已导入' : ''}`}
+                              </span>
+                            </label>
+                          ))}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs"
+                            disabled={!!remoteWf[v.id]?.importing || !Object.values(remoteWf[v.id]?.picked || {}).some(Boolean)}
+                            onClick={() => void importRemoteWorkflows(v)}
+                          >
+                            {remoteWf[v.id]?.importing ? '导入中…' : '导入选中'}
+                          </Button>
+                        </div>
+                      )}
+                      {remoteWf[v.id]?.note ? <div className="text-[10px] text-zinc-400">{remoteWf[v.id].note}</div> : null}
                     </div>
                   )}
                   {kind.id === 'qwen3tts' && ttsMeta[v.id]?.mode === 'clone' && (
@@ -445,7 +762,7 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
                       </label>
                     </div>
                   )}
-                  <div className="space-y-1">
+                  {kind.id !== 'comfyui' && <div className="space-y-1">
                     {v.models.length === 0 && (
                       <div className="text-[10px] text-zinc-500">还没有选用模型。拉取后从下拉列表勾选。</div>
                     )}
@@ -467,7 +784,7 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
                         <button type="button" className="text-zinc-600 hover:text-red-400" onClick={() => removeModel(v, m.model)}>移除</button>
                       </div>
                     ))}
-                  </div>
+                  </div>}
                   <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => saveVendor(v)}>保存此供应商</Button>
                 </div>
               );
@@ -494,8 +811,9 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
               const options = modelsFor(cap);
               const cur = bindingFor(cap);
               const value = cur ? `${cur.vendor_id}::${cur.model}` : '';
+              const missing = !!(cur && !options.some((o) => o.vendor.id === cur.vendor_id && o.model === cur.model));
               return (
-                <Field key={cap} label={label} hint={integrationsFor(cap).map((i) => i.label).join(' / ')}>
+                <Field key={cap} label={label} hint={[integrationsFor(cap).map((i) => i.label).join(' / '), missing ? `当前引用「${cur?.model}」不在列表里` : '', bindErr].filter(Boolean).join(' · ')}>
                   <select
                     className="settings-input mt-1 w-full h-9 rounded-md bg-transparent border px-2 text-sm"
                     value={value}
@@ -507,7 +825,7 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
                     <option value="">沿用默认 / 旧设置</option>
                     {options.map((o) => (
                       <option key={`${o.vendor.id}::${o.model}`} value={`${o.vendor.id}::${o.model}`}>
-                        {o.vendor.label} / {o.model}
+                        {o.vendor.label} / {o.label}
                       </option>
                     ))}
                   </select>

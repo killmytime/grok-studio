@@ -37,24 +37,38 @@ export async function POST(req: Request) {
 }
 
 export async function PUT(req: Request) {
-  const body = await req.json();
-  if (!body.id) return NextResponse.json({ error: 'id required' }, { status: 400 });
-  const existing = listVendors().find((v) => v.id === body.id);
-  if (!existing) return NextResponse.json({ error: 'not found' }, { status: 404 });
-  const vendor = upsertVendor({
-    id: body.id,
-    kind: body.kind || existing.kind,
-    label: body.label ?? existing.label,
-    base_url: body.base_url ?? existing.base_url,
-    api_key: body.api_key === '********' ? existing.api_key : (body.api_key ?? existing.api_key),
-    extra: body.extra ?? existing.extra,
-    models: body.models ?? existing.models.map((m) => ({
-      model: m.model,
-      capabilities: m.capabilities as Capability[],
-      extra: m.extra || undefined,
-    })),
-  });
-  return NextResponse.json({ vendor });
+  try {
+    const body = await req.json();
+    if (!body.id) return NextResponse.json({ error: 'id required' }, { status: 400 });
+    const existing = listVendors().find((v) => v.id === body.id);
+    if (!existing) return NextResponse.json({ error: 'not found' }, { status: 404 });
+    const vendor = upsertVendor({
+      id: body.id,
+      kind: body.kind || existing.kind,
+      label: body.label ?? existing.label,
+      base_url: body.base_url ?? existing.base_url,
+      api_key: body.api_key === '********' ? existing.api_key : (body.api_key ?? existing.api_key),
+      extra: body.extra ?? existing.extra,
+      models: body.models ?? existing.models.map((m) => ({
+        model: m.model,
+        capabilities: m.capabilities as Capability[],
+        extra: m.extra || undefined,
+      })),
+      ...(Array.isArray(body.workflows) ? {
+        workflows: body.workflows.map((row: any) => ({
+          id: String(row?.id || ''),
+          name: String(row?.name || ''),
+          graph_json: String(row?.graph_json ?? ''),
+          capabilities: Array.isArray(row?.capabilities) ? row.capabilities : [],
+        })),
+      } : {}),
+    });
+    return NextResponse.json({ vendor });
+  } catch (e: any) {
+    const message = e?.message || '保存失败';
+    const status = /工作流|JSON|API|画布/.test(message) ? 400 : 500;
+    return NextResponse.json({ error: message }, { status });
+  }
 }
 
 export async function DELETE(req: Request) {

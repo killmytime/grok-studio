@@ -498,7 +498,7 @@ export default function GrokStudio() {
           conversation_id: currentConvId,
           aspect_ratio: selectedAspect,
           resolution: selectedResolution || settings.default_resolution || '1k',
-          denoise: activeBackends.edit.integration === 'comfyui' ? editStrength : undefined,
+          denoise: activeBackends.edit.comfyRedraw ? editStrength : undefined,
         }),
         signal: controller.signal,
       });
@@ -1041,7 +1041,7 @@ export default function GrokStudio() {
             >
               <ImageIcon className="w-4 h-4 mr-1" /> 生图
             </Button>
-            {currentImage && activeBackends.edit.integration === 'comfyui' && canEditImages && (
+            {currentImage && activeBackends.edit.comfyRedraw && canEditImages && (
               <ComfyStrength value={editStrength} onChange={setEditStrength} disabled={imageBusy} className="max-w-xs flex-1" />
             )}
             {currentImage && (
@@ -1078,7 +1078,7 @@ export default function GrokStudio() {
           <div className="hidden md:block text-[10px] text-zinc-500 mt-1.5 px-1">
             Enter 发送 · Shift+Enter 换行
             {currentImage && canEditImages
-              ? ` · 改图用右侧按钮${activeBackends.edit.integration === 'comfyui' ? '，强度只作用于改图' : ''}`
+              ? ` · 改图用右侧按钮${activeBackends.edit.comfyRedraw ? '，强度只作用于改图' : ''}`
               : currentImage && !canEditImages
                 ? ` · ${activeBackends.edit.reason || '当前后端不能改图'}`
                 : ''}

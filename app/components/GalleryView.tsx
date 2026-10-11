@@ -317,7 +317,7 @@ export default function GalleryView() {
           conversation_id: preview.conversation_id,
           aspect_ratio: aspect,
           resolution,
-          denoise: active?.edit.integration === 'comfyui' ? editStrength : undefined,
+          denoise: active?.edit.comfyRedraw ? editStrength : undefined,
         }),
       });
       const data = await res.json();
@@ -794,7 +794,7 @@ export default function GalleryView() {
             <p className="mb-2 max-h-16 overflow-auto text-xs leading-relaxed text-zinc-400">
               {preview.prompt || '（无提示词）'}
             </p>
-            {active?.edit.integration === 'comfyui' && canEdit && (
+            {active?.edit.comfyRedraw && canEdit && (
               <ComfyStrength value={editStrength} onChange={setEditStrength} disabled={busy} className="mb-2" />
             )}
             <div className="flex flex-col gap-2 sm:flex-row sm:items-end">

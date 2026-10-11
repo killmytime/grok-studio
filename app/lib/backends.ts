@@ -6,7 +6,8 @@ import {
   type ActiveBackends,
   type Capability,
 } from './integrations/catalog';
-import { getBinding, getVendor, type Vendor } from './vendors';
+import { findComfyWorkflow, getBinding, getVendor, type Vendor } from './vendors';
+import { comfyGraphRedraws } from './providers/comfy/workflow';
 
 export type ChatProviderId = 'grok' | 'ollama';
 export type ImageGenerateProviderId = 'grok' | 'imagen' | 'jetson' | 'comfyui';
@@ -287,6 +288,13 @@ export function resolveActiveBackends(): ActiveBackends {
   const speech = resolveSpeechBackend();
   const speechI = speech ? getIntegration(speech.provider) : null;
   const speechOk = !!(speech?.baseUrl && speechI && hasCapability(speechI.id, 'speech'));
+  const editBinding = editI.id === 'comfyui' ? vendorForCapability('image.edit') : null;
+  const editWorkflow = editBinding ? findComfyWorkflow(editBinding.vendor.id, editBinding.model) : undefined;
+  const comfyRedraw = !!(
+    editWorkflow
+    && editWorkflow.capabilities.includes('image.edit')
+    && comfyGraphRedraws(editWorkflow.graph_json)
+  );
   return {
     chat: { integration: chatI.id, label: chatI.label, model: chat.model, capabilities: [...chatI.capabilities] },
     generate: {
@@ -303,6 +311,7 @@ export function resolveActiveBackends(): ActiveBackends {
       capabilities: [...editI.capabilities],
       available: editCapable && editConfigured,
       reason: !editCapable ? `${editI.label} 不支持改图` : !editConfigured ? '改图后端未配置' : undefined,
+      comfyRedraw,
     },
     speech: {
       integration: speechOk ? speechI!.id : '',

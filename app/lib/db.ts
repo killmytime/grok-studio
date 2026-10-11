@@ -150,9 +150,57 @@ function initSchema(db: Database.Database) {
       db.exec("ALTER TABLE conversations ADD COLUMN summary_updated_at TEXT");
     }
     migrateImagesKeepAfterConversationDelete(db);
+    migrateComfyWorkflows(db);
   } catch (e) {
     console.error('schema migration', e);
   }
+}
+
+const COMFY_WORKFLOW_TABLE = `
+  CREATE TABLE comfy_workflows (
+    id TEXT PRIMARY KEY,
+    vendor_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    graph_json TEXT NOT NULL,
+    capabilities TEXT NOT NULL,
+    UNIQUE (vendor_id, name),
+    FOREIGN KEY (vendor_id) REFERENCES vendors(id) ON DELETE CASCADE
+  );
+`;
+
+/** The first version stored one generate JSON and one edit JSON. Named rows are what the settings list references. */
+function migrateComfyWorkflows(db: Database.Database) {
+  const exists = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'comfy_workflows'`).get();
+  if (!exists) {
+    db.exec(COMFY_WORKFLOW_TABLE);
+    return;
+  }
+  const cols = db.prepare(`PRAGMA table_info(comfy_workflows)`).all() as { name: string }[];
+  if (cols.some((col) => col.name === 'name')) return;
+  const oldRows = db.prepare(`SELECT vendor_id, slot, graph_json FROM comfy_workflows`).all() as Array<{
+    vendor_id: string;
+    slot: string;
+    graph_json: string;
+  }>;
+  db.exec(`ALTER TABLE comfy_workflows RENAME TO comfy_workflows_v1`);
+  db.exec(COMFY_WORKFLOW_TABLE);
+  const insert = db.prepare(`
+    INSERT INTO comfy_workflows (id, vendor_id, name, graph_json, capabilities)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  for (const row of oldRows) {
+    const graph = String(row.graph_json || '');
+    if (!graph.trim()) continue;
+    const edit = row.slot === 'edit';
+    insert.run(
+      crypto.randomUUID(),
+      row.vendor_id,
+      edit ? '改图' : '生图',
+      graph,
+      JSON.stringify([edit ? 'image.edit' : 'image.generate']),
+    );
+  }
+  db.exec(`DROP TABLE comfy_workflows_v1`);
 }
 
 const IMAGE_COLUMNS = [

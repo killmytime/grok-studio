@@ -94,6 +94,38 @@ async function readModelList(root: string, apiKey: string, folder: string, cooki
   return { ok: res.ok, status: res.status, ids, data };
 }
 
+async function comfyGetJson(root: string, path: string, apiKey: string, cookie: string): Promise<{ ok: boolean; status: number; data: any }> {
+  const res = await fetch(`${root}${path}`, { headers: authHeaders(apiKey, false, cookie) });
+  const data = await readJson(res);
+  return { ok: res.ok, status: res.status, data };
+}
+
+/** Saved graphs live under the workflows userdata folder. The files are the canvas format. */
+export async function listWorkflowFilenames(baseUrl: string, apiKey: string, cookie = ''): Promise<string[]> {
+  const root = rootOrThrow(baseUrl);
+  const primary = await comfyGetJson(root, '/api/userdata?dir=workflows', apiKey, cookie);
+  const listed = primary.ok ? primary : await comfyGetJson(root, '/userdata?dir=workflows', apiKey, cookie);
+  if (!listed.ok || !Array.isArray(listed.data)) {
+    throw new ComfyError(listed.data?.error || `读取 ComfyUI 工作流失败: ${listed.status}`, 502, listed.data);
+  }
+  return listed.data.map((name) => String(name)).filter((name) => name.endsWith('.json'));
+}
+
+export async function readUserdataFile(baseUrl: string, apiKey: string, cookie: string, file: string): Promise<unknown> {
+  const root = rootOrThrow(baseUrl);
+  const path = `/api/userdata/${encodeURIComponent(file)}`;
+  const res = await comfyGetJson(root, path, apiKey, cookie);
+  if (!res.ok) throw new ComfyError(res.data?.error || `读取 ${file} 失败: ${res.status}`, 502, res.data);
+  return res.data;
+}
+
+export async function readNodeInfo(baseUrl: string, apiKey: string, cookie: string, classType: string): Promise<any> {
+  const root = rootOrThrow(baseUrl);
+  const res = await comfyGetJson(root, `/object_info/${encodeURIComponent(classType)}`, apiKey, cookie);
+  if (!res.ok) throw new ComfyError(`这台 ComfyUI 没有节点 ${classType}`, 502, res.data);
+  return res.data?.[classType];
+}
+
 /** ComfyUI 0.37 keeps diffusion weights under diffusion_models. Older builds still use unet. */
 export async function listUnets(baseUrl: string, apiKey: string, cookie = ''): Promise<{ ids: string[]; endpoint: string }> {
   const root = rootOrThrow(baseUrl);
