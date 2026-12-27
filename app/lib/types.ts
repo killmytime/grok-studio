@@ -8,6 +8,7 @@ export interface Conversation {
   last_message_at: string;
   summary?: string;
   summary_updated_at?: string;
+  cast_json?: string | null;
 }
 
 export interface Message {

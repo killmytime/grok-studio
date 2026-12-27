@@ -25,6 +25,8 @@ import Link from 'next/link';
 import { ASPECT_RATIOS, RESOLUTIONS, normalizeResolution } from './lib/image-presets';
 import ViewerImage from './components/ViewerImage';
 import { downloadImage, UncensorButton, useUncensored } from './components/CensoredImage';
+import CharacterBar from './components/CharacterBar';
+import { parseCast } from './lib/character-prompt';
 import { ComfyStrength } from './components/ComfyStrength';
 import { useViewerRotation } from './components/useViewerRotation';
 
@@ -438,6 +440,7 @@ export default function GrokStudio() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           prompt,
+          use_characters: !promptOverride,
           conversation_id: currentConvId,
           aspect_ratio: selectedAspect,
           resolution: selectedResolution || settings.default_resolution || '1k',
@@ -986,6 +989,15 @@ export default function GrokStudio() {
         </div>
 
         <div className={`border-t border-zinc-800 px-3 py-2 md:px-4 md:py-3 bg-zinc-950 ${mobileTab === 'images' ? 'hidden md:block' : 'block'}`}>
+          {currentConvId && (
+            <CharacterBar
+              conversationId={currentConvId}
+              cast={parseCast(currentConv?.cast_json)}
+              onCastChange={(cast) => setConversations((prev) => prev.map((c) =>
+                c.id === currentConvId ? { ...c, cast_json: JSON.stringify(cast) } : c
+              ))}
+            />
+          )}
           <div className="flex flex-wrap items-center gap-1.5 mb-2">
             <div className="text-xs text-zinc-500 shrink-0">比例</div>
             {ASPECT_RATIOS.map(ratio => (

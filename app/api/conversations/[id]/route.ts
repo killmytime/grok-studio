@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getConversation, deleteConversation, updateConversation, updateConversationSummary } from '@/app/lib/db';
+import { setConversationCast } from '@/app/lib/characters';
+import { parseCast } from '@/app/lib/character-prompt';
 
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -11,12 +13,15 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const body = await req.json();
-  if (body.summary) {
+  if (body.cast) {
+    if (!getConversation(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    setConversationCast(id, parseCast(body.cast));
+  } else if (body.summary) {
     updateConversationSummary(id, body.summary);
   } else if (body.title) {
     updateConversation(id, { title: body.title });
   } else {
-    return NextResponse.json({ error: 'title or summary required' }, { status: 400 });
+    return NextResponse.json({ error: 'title, summary or cast required' }, { status: 400 });
   }
   return NextResponse.json({ ok: true });
 }

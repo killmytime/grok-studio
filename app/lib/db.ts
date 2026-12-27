@@ -88,6 +88,17 @@ function initSchema(db: Database.Database) {
       value TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS characters (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      appearance TEXT NOT NULL,
+      outfit TEXT NOT NULL DEFAULT '',
+      persona TEXT NOT NULL DEFAULT '',
+      style TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS vendors (
       id TEXT PRIMARY KEY,
       kind TEXT NOT NULL,
@@ -148,6 +159,9 @@ function initSchema(db: Database.Database) {
     }
     if (!convCols.some(c => c.name === 'summary_updated_at')) {
       db.exec("ALTER TABLE conversations ADD COLUMN summary_updated_at TEXT");
+    }
+    if (!convCols.some(c => c.name === 'cast_json')) {
+      db.exec('ALTER TABLE conversations ADD COLUMN cast_json TEXT');
     }
     migrateImagesKeepAfterConversationDelete(db);
     migrateComfyWorkflows(db);

@@ -267,6 +267,7 @@ export default function GalleryView() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           prompt,
+          use_characters: false,
           conversation_id,
           aspect_ratio: aspect,
           resolution,

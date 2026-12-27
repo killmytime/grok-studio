@@ -3,6 +3,8 @@ import { addMessage, getConversation, getConversationSummary, getImage, getMessa
 import { assertChatConfigured, chatHeaders, fetchChatCompletions } from '@/app/lib/providers/chat';
 import { resolveChatBackend } from '@/app/lib/backends';
 import { buildChatContext, usableTurns } from '@/app/lib/chat-context';
+import { conversationCast } from '@/app/lib/characters';
+import { composeChatPersona } from '@/app/lib/character-prompt';
 import {
   buildResponsesInput,
   imageCallKey,
@@ -67,7 +69,9 @@ export async function POST(req: Request) {
   const dbMessages = listMessages(conversation_id);
   const summary = getConversationSummary(conversation_id);
   const source = usableTurns(dbMessages).length > 0 ? dbMessages : (Array.isArray(messages) ? messages : []);
-  const limited = buildChatContext(source, summary);
+  const personaText = composeChatPersona(conversationCast(conversation_id).cast);
+  const persona = personaText ? [{ role: 'system', content: personaText }] : [];
+  const limited = [...persona, ...buildChatContext(source, summary)];
   const abort = pendingMessageId ? registerChatJob(pendingMessageId) : new AbortController();
   const temp = isNaN(temperature) ? 0.7 : temperature;
   const maxOut = isNaN(maxTokens) ? 4096 : maxTokens;
@@ -88,7 +92,7 @@ export async function POST(req: Request) {
         headers: chatHeaders(backend),
         body: JSON.stringify({
           model,
-          input: buildResponsesInput(source, summary, rehydrateImage),
+          input: [...persona, ...buildResponsesInput(source, summary, rehydrateImage)],
           tools: [{ type: 'image_generation' }],
           stream: true,
           store: false,
