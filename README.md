@@ -73,3 +73,14 @@ push 到 `main` 会跑 CI，并把镜像推到 `ghcr.io/killmytime/grok-studio`�
 手册截图用独立目录 `docs/demo-data`（不入库）。重拍：`pnpm docs:demo`。脚本会拒绝写 `./data`。
 
 细节、目录和踩过的坑：[开发者说明](docs/develop.md)。
+
+## 模型许可
+
+本仓库的代码是 Apache-2.0，只负责对接，不附带任何模型权重、模型代码或生成的音频。模型由你自己部署，各自的许可由使用者遵守：
+
+- **Qwen3-TTS**：[Apache-2.0](https://github.com/QwenLM/Qwen3-TTS/blob/main/LICENSE)，许可本身不限制商用
+- **Breeze TTS 2**：[BreezeBlue 研究与非商业许可](https://huggingface.co/BreezeBlue/Breeze-TTS-2/blob/main/LICENSE)，只许研究和非商业用途，生成的音频同样受限；商用，或通过 API 对外提供，要先向 BreezeBlue 取得书面授权
+
+朗读可以任选一家。角色声音和有声书的多角色配音目前只有 Breeze TTS 支持。用录音做声音前，请先取得本人同意。
+
+本项目与 BreezeBlue、Qwen 团队没有隶属或背书关系。
