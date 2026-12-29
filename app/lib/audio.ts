@@ -1,6 +1,5 @@
-import { createWriteStream, existsSync, mkdirSync, unlinkSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import type { WriteStream } from 'fs';
 
 const DATA_DIR = process.env.DATA_DIR || './data';
 const AUDIO_DIR = join(DATA_DIR, 'audio');
@@ -11,23 +10,8 @@ export function ensureAudioDir() {
   }
 }
 
-export function messageAudioRelPath(messageId: string) {
-  return `audio/${messageId}.wav`;
-}
-
-export function messageAudioAbsPath(messageId: string) {
-  return join(/* turbopackIgnore: true */ DATA_DIR, messageAudioRelPath(messageId));
-}
-
 export function audioFileExists(relPath: string) {
   return existsSync(/* turbopackIgnore: true */ join(/* turbopackIgnore: true */ DATA_DIR, relPath));
-}
-
-export function openAudioWrite(messageId: string): { rel: string; abs: string; stream: WriteStream } {
-  ensureAudioDir();
-  const rel = messageAudioRelPath(messageId);
-  const abs = messageAudioAbsPath(messageId);
-  return { rel, abs, stream: createWriteStream(/* turbopackIgnore: true */ abs) };
 }
 
 export function removeAudioFile(abs: string) {

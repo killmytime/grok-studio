@@ -3,7 +3,7 @@ import { parseCast, type Cast, type Character } from './character-prompt';
 
 export type CharacterInput = Partial<Omit<Character, 'id' | 'created_at' | 'updated_at'>>;
 
-const FIELDS = ['name', 'appearance', 'outfit', 'persona', 'style'] as const;
+const FIELDS = ['name', 'appearance', 'outfit', 'persona', 'style', 'voice_ref', 'voice_tone'] as const;
 
 export function cleanCharacterInput(body: any): CharacterInput {
   const out: CharacterInput = {};
@@ -23,9 +23,9 @@ export function createCharacter(input: CharacterInput): Character {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   getDb().prepare(`
-    INSERT INTO characters (id, name, appearance, outfit, persona, style, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, input.name || '', input.appearance || '', input.outfit || '', input.persona || '', input.style || '', now, now);
+    INSERT INTO characters (id, name, appearance, outfit, persona, style, voice_ref, voice_tone, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, input.name || '', input.appearance || '', input.outfit || '', input.persona || '', input.style || '', input.voice_ref || '', input.voice_tone || '', now, now);
   return getCharacter(id)!;
 }
 
@@ -34,8 +34,8 @@ export function updateCharacter(id: string, input: CharacterInput): Character | 
   if (!old) return undefined;
   const next = { ...old, ...input };
   getDb().prepare(`
-    UPDATE characters SET name = ?, appearance = ?, outfit = ?, persona = ?, style = ?, updated_at = ? WHERE id = ?
-  `).run(next.name, next.appearance, next.outfit, next.persona, next.style, new Date().toISOString(), id);
+    UPDATE characters SET name = ?, appearance = ?, outfit = ?, persona = ?, style = ?, voice_ref = ?, voice_tone = ?, updated_at = ? WHERE id = ?
+  `).run(next.name, next.appearance, next.outfit, next.persona, next.style, next.voice_ref, next.voice_tone, new Date().toISOString(), id);
   return getCharacter(id);
 }
 

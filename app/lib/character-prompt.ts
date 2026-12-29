@@ -7,6 +7,8 @@ export interface Character {
   outfit: string;
   persona: string;
   style: string;
+  voice_ref: string;
+  voice_tone: string;
   created_at: string;
   updated_at: string;
 }

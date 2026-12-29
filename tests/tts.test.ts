@@ -188,7 +188,7 @@ describe('Qwen3TTS integration', () => {
     expect(first.status).toBe(200);
     expect(first.headers.get('X-Audio-Cached')).toBe('0');
     const rel = first.headers.get('X-Audio-Path');
-    expect(rel).toBe(`audio/${msg.id}.wav`);
+    expect(rel).toMatch(new RegExp(`^audio/${msg.id}-[a-z0-9]+\\.wav$`));
     const bytes = Buffer.from(await first.arrayBuffer());
     expect(bytes.length).toBeGreaterThan(10);
 

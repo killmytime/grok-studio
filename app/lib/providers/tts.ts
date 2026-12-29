@@ -43,6 +43,19 @@ async function breezeSpeechBody(backend: SpeechBackend, input: string, voice: st
   return body;
 }
 
+/** Below this strength a cloned voice barely reacts to the tone. */
+const BREEZE_TONE_STRENGTH = 4;
+
+function breezeReferenceBody(input: string, ref: { abs: string; text: string }, instruct?: string) {
+  const body: Record<string, unknown> = {
+    model: 'breeze-tts-2', input, response_format: 'wav',
+    ref_audio_base64: readFileSync(/* turbopackIgnore: true */ ref.abs).toString('base64'),
+    ref_text: ref.text,
+  };
+  if (instruct) Object.assign(body, { instructions: instruct, cfg_scale: BREEZE_TONE_STRENGTH });
+  return body;
+}
+
 export async function openSpeechStream(opts: {
   text: string;
   voice?: string;
@@ -51,6 +64,11 @@ export async function openSpeechStream(opts: {
   seed?: number | string;
   speakerPt?: string;
   backend?: SpeechBackend;
+  /** Breeze only: recording plus its exact transcript. The voice comes from here and `instruct` only sets the tone. */
+  refAudio?: { abs: string; text: string };
+  /** Breeze only: describes the whole voice, without adding a preset. */
+  rawInstruct?: string;
+  signal?: AbortSignal;
 }): Promise<{ upstream: Response; contentType: string }> {
   const backend = opts.backend || resolveSpeechBackend();
   if (!backend?.baseUrl) {
@@ -117,10 +135,14 @@ export async function openSpeechStream(opts: {
     }
     const ptBuf = readFileSync(/* turbopackIgnore: true */ ptAbs);
     form.set('voice_clone_pt', new Blob([new Uint8Array(ptBuf)], { type: 'application/octet-stream' }), 'speaker.pt');
-    res = await fetch(`${root}/v1/audio/speech`, { method: 'POST', headers: auth, body: form });
+    res = await fetch(`${root}/v1/audio/speech`, { method: 'POST', headers: auth, body: form, signal: opts.signal });
   } else {
     const body: Record<string, unknown> = isBreeze
-      ? await breezeSpeechBody(backend, input, voice, instruct)
+      ? opts.rawInstruct
+        ? { model: 'breeze-tts-2', input, response_format: 'wav', instructions: opts.rawInstruct }
+        : opts.refAudio
+          ? breezeReferenceBody(input, opts.refAudio, instruct)
+          : await breezeSpeechBody(backend, input, voice, instruct)
       : { model: 'tts-1', input, voice, response_format: 'wav' };
     if (!isBreeze && language) body.language = language;
     if (!isBreeze && instruct) body.instruct = instruct;
@@ -132,6 +154,7 @@ export async function openSpeechStream(opts: {
       method: 'POST',
       headers: { ...bearerHeaders(backend.apiKey), Accept: 'audio/wav' },
       body: JSON.stringify(body),
+      signal: opts.signal,
     });
   }
 
