@@ -125,6 +125,70 @@ function initSchema(db: Database.Database) {
       model TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS voices (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      source TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      ref_path TEXT NOT NULL,
+      ref_text TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS books (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      scan TEXT,
+      scan_error TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS book_roles (
+      id TEXT PRIMARY KEY,
+      book_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      gender TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      voice_ref TEXT NOT NULL DEFAULT '',
+      tone TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      UNIQUE (book_id, name),
+      FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS book_chapters (
+      id TEXT PRIMARY KEY,
+      book_id TEXT NOT NULL,
+      idx INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      text TEXT NOT NULL,
+      want TEXT,
+      queued_at TEXT,
+      progress TEXT,
+      error TEXT,
+      audio_path TEXT,
+      seconds REAL,
+      FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS book_lines (
+      id TEXT PRIMARY KEY,
+      chapter_id TEXT NOT NULL,
+      idx INTEGER NOT NULL,
+      text TEXT NOT NULL,
+      quote INTEGER NOT NULL DEFAULT 0,
+      who TEXT NOT NULL,
+      tone TEXT NOT NULL DEFAULT '',
+      pause REAL NOT NULL DEFAULT 0.2,
+      rev INTEGER NOT NULL DEFAULT 0,
+      audio_path TEXT,
+      seconds REAL,
+      error TEXT,
+      FOREIGN KEY (chapter_id) REFERENCES book_chapters(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_book_chapters ON book_chapters(book_id, idx);
+    CREATE INDEX IF NOT EXISTS idx_book_lines ON book_lines(chapter_id, idx);
     CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_images_conv ON images(conversation_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_vendor_models ON vendor_models(vendor_id);
@@ -162,6 +226,10 @@ function initSchema(db: Database.Database) {
     }
     if (!convCols.some(c => c.name === 'cast_json')) {
       db.exec('ALTER TABLE conversations ADD COLUMN cast_json TEXT');
+    }
+    const cardCols = db.prepare('PRAGMA table_info(characters)').all() as any[];
+    for (const col of ['voice_ref', 'voice_tone']) {
+      if (!cardCols.some((c) => c.name === col)) db.exec(`ALTER TABLE characters ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
     }
     migrateImagesKeepAfterConversationDelete(db);
     migrateComfyWorkflows(db);

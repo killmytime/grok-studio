@@ -53,7 +53,7 @@ export default function MessageItem({ message, onRetry, onDelete, onEdit, canSpe
     setSpeaking(false);
   };
 
-  const speakMessage = async () => {
+  const speakMessage = async (force = false) => {
     if (speaking) {
       stopSpeech();
       return;
@@ -66,13 +66,13 @@ export default function MessageItem({ message, onRetry, onDelete, onEdit, canSpe
       setSpeaking(true);
       if (ctx?.state === 'suspended') await ctx.resume();
       const { playAudioResponse } = await import('@/app/lib/wav-stream-player');
-      const cached = message.extra_json?.audio_path as string | undefined;
+      const cached = force ? undefined : message.extra_json?.audio_path as string | undefined;
       const res = cached
         ? await fetch(`/api/files/${cached}`, { signal: ac.signal })
         : await fetch('/api/tts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: message.content, message_id: message.id }),
+            body: JSON.stringify({ text: message.content, message_id: message.id, force }),
             signal: ac.signal,
           });
       if (!res.ok) {
@@ -237,6 +237,15 @@ export default function MessageItem({ message, onRetry, onDelete, onEdit, canSpe
               >
                 {speaking ? <Square className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
                 {speaking ? '停止' : (message.extra_json?.audio_path ? '重播' : '朗读')}
+              </button>
+            )}
+            {canSpeak && !speaking && message.extra_json?.audio_path && (
+              <button
+                onClick={(e) => { e.stopPropagation(); speakMessage(true); }}
+                className="text-[10px] px-1.5 py-0.5 bg-zinc-800 hover:bg-zinc-700 rounded"
+                title="换了声音或语气后，重新合成一遍"
+              >
+                重读
               </button>
             )}
             <button

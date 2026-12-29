@@ -21,6 +21,7 @@ Grok 是基本盘。Ollama、Imagen（Z-Image-Turbo）、ComfyUI、Qwen3TTS、Br
 - **生图 / 改图**：输入框上的按钮走单独绑的生图 / 改图后端。Grok 和贴了工作流的 ComfyUI 能生也能改；Imagen 只能生图。成品立刻存本地
 - **画廊**：`/gallery` 看全部作品，能跳回原来的会话，也能当场生图、改图、删除。删了会话，图还在，归到「未归类」
 - **朗读**：Qwen3TTS 或 Breeze TTS，边收边播，缓存到 `data/audio/`
+- **角色声音和有声书**：绑 Breeze TTS 时，每个角色用自己的声音，语气由本地模型逐句判断；`/audiobook` 把 TXT、EPUB 做成多角色有声书
 - **可选整站密码**：IPv4 / IPv6 / 局域网同一道门
 
 备份：拷整个 `data/`。

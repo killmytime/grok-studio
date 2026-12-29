@@ -102,6 +102,11 @@ function fromVendor(vendor: Vendor, model: string, cap: Capability): CapabilityB
   return { provider: kind, baseUrl, apiKey, model: resolvedModel };
 }
 
+export function chatBackendFor(vendorId: string, model: string): CapabilityBackend | null {
+  const vendor = getVendor(vendorId);
+  return vendor ? fromVendor(vendor, model, 'chat') : null;
+}
+
 export function resolveChatBackend(): CapabilityBackend {
   const overrideUrl = getSetting('chat_base_url', '');
   const overrideKey = getSetting('chat_api_key', '');

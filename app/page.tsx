@@ -18,7 +18,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Send, Image as ImageIcon, Edit3, X, ChevronLeft, ChevronRight, Download, Copy, Menu, Image, MessageCircle, ChevronDown, ChevronUp, Trash2, MoreHorizontal, ShieldAlert, Images, RotateCw, BookOpen } from 'lucide-react';
+import { Send, Image as ImageIcon, Edit3, X, ChevronLeft, ChevronRight, Download, Copy, Menu, Image, MessageCircle, ChevronDown, ChevronUp, Trash2, MoreHorizontal, ShieldAlert, Images, RotateCw, BookOpen, Headphones } from 'lucide-react';
 import type { Conversation, Message, ImageAsset, AppSettings } from './lib/types';
 import { useToast } from '@/components/ui/toast';
 import Link from 'next/link';
@@ -888,6 +888,14 @@ export default function GrokStudio() {
               <span className="hidden sm:inline">手册</span>
             </Link>
             <Link
+              href="/audiobook"
+              className="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 md:h-8"
+              title="有声书"
+            >
+              <Headphones className="h-4 w-4" />
+              <span className="hidden sm:inline">有声书</span>
+            </Link>
+            <Link
               href="/gallery"
               className="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 md:h-8"
               title="画廊"
@@ -895,7 +903,7 @@ export default function GrokStudio() {
               <Images className="h-4 w-4" />
               <span className="hidden sm:inline">画廊</span>
             </Link>
-            {currentConvId && <span className="hidden lg:inline">当前会话 #{currentConvId.slice(0, 8)}</span>}
+            {currentConvId && <span className="hidden 2xl:inline">当前会话 #{currentConvId.slice(0, 8)}</span>}
             {currentConvId && messages.length > 20 && (
               <Button 
                 variant="ghost" 

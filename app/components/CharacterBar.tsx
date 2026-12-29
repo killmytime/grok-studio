@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Users } from 'lucide-react';
+import { Mic, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/toast';
+import VoiceManager, { PlayButton, previewUrl, usePreview, useVoices, VoiceSelect } from './VoiceManager';
 import { MAX_CAST, type Cast, type Character } from '../lib/character-prompt';
 
 interface Props {
@@ -15,9 +16,9 @@ interface Props {
   onCastChange: (cast: Cast) => void;
 }
 
-type Draft = Pick<Character, 'name' | 'appearance' | 'outfit' | 'persona' | 'style'> & { id?: string };
+type Draft = Pick<Character, 'name' | 'appearance' | 'outfit' | 'persona' | 'style' | 'voice_ref' | 'voice_tone'> & { id?: string };
 
-const BLANK: Draft = { name: '', appearance: '', outfit: '', persona: '', style: '' };
+const BLANK: Draft = { name: '', appearance: '', outfit: '', persona: '', style: '', voice_ref: '', voice_tone: '' };
 
 const FIELDS: Array<{ key: 'appearance' | 'outfit' | 'persona' | 'style'; label: string; hint: string }> = [
   { key: 'appearance', label: '外貌（必填）', hint: '一位成年女性，深紫色长辫垂到腰下，紫色眼睛，右眼下一颗泪痣' },
@@ -37,6 +38,9 @@ export default function CharacterBar({ conversationId, cast, onCastChange }: Pro
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Draft>(BLANK);
   const [saving, setSaving] = useState(false);
+  const [managing, setManaging] = useState(false);
+  const voices = useVoices();
+  const preview = usePreview();
 
   useEffect(() => {
     let live = true;
@@ -126,6 +130,10 @@ export default function CharacterBar({ conversationId, cast, onCastChange }: Pro
       <button type="button" onClick={() => setOpen(true)} className={`${chip(false)} inline-flex items-center gap-1`}>
         <Users className="w-3 h-3" /> 管理
       </button>
+      <button type="button" onClick={() => setManaging(true)} className={`${chip(false)} inline-flex items-center gap-1`}>
+        <Mic className="w-3 h-3" /> 声音
+      </button>
+      <VoiceManager open={managing} onOpenChange={setManaging} state={voices.state} reload={voices.reload} />
       {active.length > 1 && <span className="text-[10px] text-zinc-500">编号是从左到右的站位</span>}
 
       <Dialog open={open} onOpenChange={setOpen}>
@@ -147,6 +155,20 @@ export default function CharacterBar({ conversationId, cast, onCastChange }: Pro
               <Textarea className="mt-1 min-h-[60px] text-sm" value={draft[f.key]} placeholder={f.hint} onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })} />
             </label>
           ))}
+          {voices.state?.supported && (
+            <div className="text-xs text-zinc-400">
+              朗读声音
+              <div className="mt-1 flex gap-2">
+                <VoiceSelect label="朗读声音" value={draft.voice_ref} state={voices.state} onChange={(voice_ref) => setDraft({ ...draft, voice_ref })} />
+                <PlayButton url={previewUrl(draft.voice_ref)} preview={preview} />
+              </div>
+              <button type="button" className="mt-1 text-blue-400 hover:underline" onClick={() => { setOpen(false); setManaging(true); }}>新建声音</button>
+            </div>
+          )}
+          <label className="block text-xs text-zinc-400">
+            平常的朗读语气
+            <Input className="mt-1" value={draft.voice_tone} placeholder="从容，语速偏慢，带一点威严" onChange={(e) => setDraft({ ...draft, voice_tone: e.target.value })} />
+          </label>
           <div className="flex justify-end gap-2">
             {draft.id && <Button variant="destructive" size="sm" onClick={() => void remove()}>删除</Button>}
             <Button size="sm" disabled={saving || !draft.name.trim() || !draft.appearance.trim()} onClick={() => void save()}>保存</Button>
