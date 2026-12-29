@@ -523,7 +523,7 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
                   )}
                   {kind.id !== 'comfyui' && <div className="flex flex-wrap gap-2 items-center">
                     <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => fetchModels(v)} disabled={!!fetching[v.id] || !v.base_url}>
-                      {fetching[v.id] ? '拉取中…' : (kind.id === 'qwen3tts' ? '从 /v1/audio/voices 拉取' : '从 /v1/models 拉取')}
+                      {fetching[v.id] ? '拉取中…' : (kind.capabilities.includes('speech') ? '从 /v1/audio/voices 拉取' : '从 /v1/models 拉取')}
                     </Button>
                     <select
                       className="settings-input h-7 rounded-md bg-transparent border px-2 text-xs min-w-[160px]"
@@ -533,7 +533,7 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
                         e.target.value = '';
                       }}
                     >
-                      <option value="">{(remote[v.id] || []).length ? (kind.id === 'qwen3tts' ? '选择音色加入' : '选择模型加入') : (kind.id === 'qwen3tts' ? '先拉取音色列表' : '先拉取模型列表')}</option>
+                      <option value="">{(remote[v.id] || []).length ? (kind.capabilities.includes('speech') ? '选择音色加入' : '选择模型加入') : (kind.capabilities.includes('speech') ? '先拉取音色列表' : '先拉取模型列表')}</option>
                       {(remote[v.id] || []).filter((m) => !v.models.some((s) => s.model === m.id)).map((m) => (
                         <option key={m.id} value={m.id}>{m.id}</option>
                       ))}
@@ -791,7 +791,7 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
             })}
             <div className="flex gap-2">
               <select value={addKind} onChange={(e) => setAddKind(e.target.value)} className="settings-input h-9 rounded-md bg-transparent border px-2 text-sm">
-                {(['ollama', 'imagen', 'comfyui', 'qwen3tts', 'grok'] as const).map((id) => {
+                {(['ollama', 'imagen', 'comfyui', 'qwen3tts', 'breezetts', 'grok'] as const).map((id) => {
                   const k: IntegrationManifest = getIntegration(id);
                   return <option key={k.id} value={k.id}>{k.label}</option>;
                 })}
