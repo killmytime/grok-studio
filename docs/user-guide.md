@@ -88,7 +88,9 @@
 
 ## 朗读
 
-设置里加 Qwen3TTS，从 `/v1/audio/voices` 拉音色，把「朗读」绑上。
+设置里加 Qwen3TTS 或 Breeze TTS，从 `/v1/audio/voices` 拉音色，把「朗读」绑上。两家可以同时留着，随时切换。
+
+Breeze TTS 的「语气指令」会自动接在所选音色的描述后面；它不用上传参考音频。
 
 - 助手消息上可以点朗读，`wav` 边收边播
 - 播完存在 `data/audio/`，同一条再点就重播缓存

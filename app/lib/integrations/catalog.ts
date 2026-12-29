@@ -112,6 +112,20 @@ export const INTEGRATIONS: IntegrationManifest[] = [
     ],
     notes: 'OpenAI 兼容 TTS。CustomVoice 有 vivian 等音色；clone 镜像只有 dynamic，必须先上传参考音频生成 pt。',
   },
+  {
+    id: 'breezetts',
+    aliases: ['breeze', 'breeze-tts', 'breeze-tts-2'],
+    label: 'Breeze TTS',
+    shortLabel: 'Breeze',
+    capabilities: ['speech'],
+    requiresApiKey: false,
+    defaultModels: { speech: 'zh_female' },
+    extraFields: [
+      { key: 'instruct', label: '语气指令', hint: '自动接在所选音色的描述后面；空则按音色默认语气', placeholder: '温柔平静，像睡前聊天。' },
+      { key: 'seed', label: 'Seed', hint: '固定可复现；空则随机', placeholder: '可选' },
+    ],
+    notes: 'Breeze TTS 2 自带 zh_female、zh_male 等音色，拉取后直接选用，不需要参考音频。',
+  },
 ];
 
 export function getIntegration(id: string | undefined | null): IntegrationManifest {
@@ -154,7 +168,7 @@ export function describeFromSettings(s: SettingsLike): ActiveBackends {
   const editOk = hasCapability(editI.id, 'image.edit');
   const speechI = getIntegration(s.speech_provider || '');
   const speechModel = s.speech_model || speechI.defaultModels.speech || '';
-  const speechOk = hasCapability(speechI.id, 'speech') && speechI.id === 'qwen3tts';
+  const speechOk = hasCapability(speechI.id, 'speech');
   return {
     chat: { integration: chatI.id, label: chatI.label, model: chatModel, capabilities: [...chatI.capabilities] },
     generate: {

@@ -31,6 +31,18 @@ export function stripForSpeech(text: string): string {
     .trim();
 }
 
+/** Breeze drops the preset voice once instructions are sent, so the voice description goes in with the tone. */
+async function breezeSpeechBody(backend: SpeechBackend, input: string, voice: string, instruct?: string) {
+  const body: Record<string, unknown> = { model: 'breeze-tts-2', input, voice, response_format: 'wav' };
+  if (!instruct) return body;
+  const res = await fetch(`${ttsServiceRoot(backend.baseUrl)}/v1/audio/voices`, { headers: bearerHeaders(backend.apiKey) });
+  const data = await res.json().catch(() => ({}));
+  const rows: any[] = res.ok && Array.isArray(data.voices) ? data.voices : [];
+  const description = String(rows.find((row) => row?.id === voice)?.instruction || '');
+  body.instructions = `${description}${instruct}`;
+  return body;
+}
+
 export async function openSpeechStream(opts: {
   text: string;
   voice?: string;
@@ -65,7 +77,9 @@ export async function openSpeechStream(opts: {
   const voices: string[] = Array.isArray(health.body?.voices) ? health.body.voices : [];
   const defaultVoice = String(health.body?.default_voice || '');
   let voice = String(opts.voice || backend.voice || '');
-  const speakerPt = opts.speakerPt || backend.speakerPt;
+  const isBreeze = backend.provider === 'breezetts';
+  if (isBreeze && !voice) voice = 'zh_female';
+  const speakerPt = isBreeze ? undefined : opts.speakerPt || backend.speakerPt;
   const language = opts.language || backend.language;
   const instruct = opts.instruct || backend.instruct;
   const seed = opts.seed ?? backend.seed;
@@ -105,14 +119,11 @@ export async function openSpeechStream(opts: {
     form.set('voice_clone_pt', new Blob([new Uint8Array(ptBuf)], { type: 'application/octet-stream' }), 'speaker.pt');
     res = await fetch(`${root}/v1/audio/speech`, { method: 'POST', headers: auth, body: form });
   } else {
-    const body: Record<string, unknown> = {
-      model: 'tts-1',
-      input,
-      voice,
-      response_format: 'wav',
-    };
-    if (language) body.language = language;
-    if (instruct) body.instruct = instruct;
+    const body: Record<string, unknown> = isBreeze
+      ? await breezeSpeechBody(backend, input, voice, instruct)
+      : { model: 'tts-1', input, voice, response_format: 'wav' };
+    if (!isBreeze && language) body.language = language;
+    if (!isBreeze && instruct) body.instruct = instruct;
     if (seed !== '' && seed != null) {
       const n = Number(seed);
       if (!Number.isNaN(n)) body.seed = n;
