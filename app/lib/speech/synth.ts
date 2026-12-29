@@ -57,7 +57,7 @@ export interface SpeakOptions {
   backend: SpeechBackend;
   voiceFor: (who: string) => VoiceChoice;
   /** Leave out to read with default labels. */
-  director?: { roles: DirectorRole[]; before?: string };
+  director?: { roles: DirectorRole[]; before?: string; openCast?: boolean };
   speaker?: string;
   voiceName?: string;
   language?: string;
@@ -93,7 +93,7 @@ async function* plan(units: Unit[], opts: SpeakOptions): AsyncGenerator<Segment>
   const label = (i: number): Promise<{ labels: Label[] }> | null => {
     if (!groups[i]) return null;
     const run = directUnits(groups[i], {
-      roles: director.roles, fallbackSpeaker: speaker, narrator,
+      roles: director.roles, openCast: director.openCast, fallbackSpeaker: speaker, narrator,
       before: i ? groups[i - 1].slice(-6).map((u) => u.text).join('\n') : director.before,
       timeoutMs: i ? 40_000 : 20_000, signal: opts.signal,
     });

@@ -8,6 +8,7 @@ import {
 } from '@/app/lib/backends';
 import { INTEGRATIONS } from '@/app/lib/integrations/catalog';
 import { ensureComfyVendor, ensureDefaultVendor, listBindings, listVendors } from '@/app/lib/vendors';
+import { API_KEY_SETTING } from '@/app/lib/api-key';
 import { accessEnabled } from '@/lib/access';
 import { APP_VERSION } from '@/app/lib/version';
 
@@ -40,6 +41,7 @@ const DEFAULTS: Record<string, string> = {
 export async function GET() {
   const dbSettings = getAllSettings();
   const settings = { ...DEFAULTS, ...dbSettings };
+  delete settings[API_KEY_SETTING];
   ensureDefaultVendor();
   ensureComfyVendor();
   const chat = resolveChatBackend();
@@ -66,7 +68,7 @@ export async function GET() {
 export async function POST(req: Request) {
   const body = await req.json();
   Object.entries(body).forEach(([k, v]) => {
-    if (typeof v !== 'string') return;
+    if (typeof v !== 'string' || k === API_KEY_SETTING) return;
     if (k.startsWith('resolved_') || k === 'active' || k === 'vendors' || k === 'bindings' || k === 'kinds' || k === 'auth_required' || k === 'app_version') return;
     setSetting(k, v);
   });

@@ -9,6 +9,8 @@ export async function proxy(request: NextRequest) {
   const publicPath =
     pathname.startsWith('/login') ||
     pathname.startsWith('/api/auth/') ||
+    // These check their own key, whether or not a password is set.
+    pathname.startsWith('/api/v1/') ||
     pathname.startsWith('/_next/') ||
     pathname.startsWith('/__nextjs') ||
     pathname === '/favicon.ico';
