@@ -22,6 +22,11 @@ const { createCharacter, setConversationCast } = await import('../app/lib/charac
 const { setBinding, upsertVendor } = await import('../app/lib/vendors');
 const voices = await import('../app/lib/speech/voices');
 const tts = await import('../app/api/tts/route');
+const speech = await import('../app/api/v1/audio/speech/route');
+const voiceList = await import('../app/api/v1/voices/route');
+const settings = await import('../app/api/settings/route');
+const booksRoute = await import('../app/api/books/route');
+const { API_KEY_SETTING, apiKeyHint, createApiKey, removeApiKey } = await import('../app/lib/api-key');
 const files = await import('../app/api/files/[...path]/route');
 
 const FORMAT = { channels: 1, sampleRate: 24000, bitsPerSample: 16 };
@@ -234,6 +239,74 @@ describe('books', () => {
     expect(plausibleLength('一'.repeat(100), 22)).toBe(true);
     expect(plausibleLength('一'.repeat(100), 5)).toBe(false);
     expect(plausibleLength('嗯。', 0.4)).toBe(true);
+  });
+});
+
+describe('speech for other apps', () => {
+  const ask = (body: unknown, key?: string) => speech.POST(new Request('http://x', {
+    method: 'POST', body: JSON.stringify(body), headers: key ? { Authorization: `Bearer ${key}` } : {},
+  }));
+  const text = '雨停了。\n“你还知道回来？”她问。';
+
+  it('stays shut without a key, and an old key dies when replaced', async () => {
+    removeApiKey();
+    expect((await ask({ input: text }, 'x')).status).toBe(403);
+    const old = createApiKey();
+    expect((await ask({ input: '雨停了。' })).status).toBe(401);
+    expect((await ask({ input: '雨停了。' }, old)).status).toBe(200);
+    const next = createApiKey();
+    expect((await ask({ input: '雨停了。' }, old)).status).toBe(401);
+    expect((await voiceList.GET(new Request('http://x', { headers: { Authorization: `Bearer ${next}` } }))).status).toBe(200);
+    expect((await voiceList.GET(new Request('http://x'))).status).toBe(401);
+  });
+
+  it('never hands the key out through settings, nor lets settings change it', async () => {
+    createApiKey();
+    const hint = apiKeyHint();
+    expect(await (await settings.GET()).json()).not.toHaveProperty(API_KEY_SETTING);
+    await settings.POST(new Request('http://x', { method: 'POST', body: JSON.stringify({ [API_KEY_SETTING]: '' }) }));
+    expect(apiKeyHint()).toBe(hint);
+  });
+
+  it('finds the cast by itself and returns one valid WAV', async () => {
+    const key = createApiKey();
+    const label = labelAll('低声', () => '林晚');
+    director = (body) => (String(body.messages[0].content).includes('角色表')
+      ? { content: JSON.stringify({ roles: [{ name: '林晚', gender: '女', description: '妻子' }] }) } : label(body));
+    for (const stream of [false, true]) {
+      spoken = [];
+      const res = await ask({ input: text, stream }, key);
+      const buf = Buffer.from(await res.arrayBuffer());
+      expect(parseWavHeader(buf)?.sampleRate).toBe(24000);
+      if (!stream) expect(buf.readUInt32LE(40)).toBe(buf.length - 44);
+      const lines = spoken.filter((s) => s.input !== voices.REFERENCE_TEXT);
+      expect(lines.map((s) => s.input)).toEqual(['雨停了。', '“你还知道回来？”', '她问。']);
+      expect(lines[1].instructions).toContain('低声');
+      expect(existsSync(join(DIR, 'voices', 'presets', 'shimmer.wav'))).toBe(true);
+    }
+  });
+
+  it('uses the given cast, reads on when the director is down, and names an unknown voice', async () => {
+    const key = createApiKey();
+    expect((await ask({ input: text, roles: [{ name: '林晚', voice: 'zh_male' }] }, key)).status).toBe(200);
+    const bad = await ask({ input: text, voice: '没有的' }, key);
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error.message).toContain('没有的');
+    expect((await ask({ input: '长'.repeat(5001) }, key)).status).toBe(413);
+  });
+});
+
+describe('pasted text', () => {
+  it('becomes a book and starts recording at once', async () => {
+    const send = (body: unknown) => booksRoute.POST(new Request('http://x', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }));
+    expect((await send({ text: ' ' })).status).toBe(400);
+    const { book } = await (await send({ text: '雨停了。\n他走了。', render: true })).json();
+    expect(book.title).toBe('雨停了。');
+    for (let i = 0; i < 300 && !store.listChapters(book.id)[0].audio_path; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(store.listChapters(book.id)[0].audio_path).toBeTruthy();
+    store.deleteBook(book.id);
   });
 });
 

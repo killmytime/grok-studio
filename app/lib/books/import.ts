@@ -136,3 +136,11 @@ export function importBook(filename: string, buf: Buffer): ImportedBook {
   if (!book.chapters.length) throw badRequest('文件里没有可以朗读的正文');
   return { title: (book.title || fallback).slice(0, 100), chapters: book.chapters };
 }
+
+/** Pasted text. Without a title, the first line names it. */
+export function importText(text: string, title = ''): ImportedBook {
+  const chapters = splitChapters(text);
+  if (!chapters.length) throw badRequest('先贴上要读的文字');
+  const first = text.trim().split('\n')[0].trim();
+  return { title: title.trim().slice(0, 100) || (first.length > 20 ? `${first.slice(0, 20)}…` : first), chapters };
+}

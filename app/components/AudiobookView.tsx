@@ -49,6 +49,8 @@ export default function AudiobookView() {
   const [chapter, setChapter] = useState<{ chapter: ChapterRow; lines: BookLine[] } | null>(null);
   const [managing, setManaging] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [pasted, setPasted] = useState('');
+  const [title, setTitle] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const shown = useRef({ bookId: '', chapterId: '' });
   useEffect(() => { shown.current = { bookId, chapterId }; }, [bookId, chapterId]);
@@ -109,6 +111,16 @@ export default function AudiobookView() {
     }
   }
 
+  async function paste(render: boolean) {
+    setImporting(true);
+    try {
+      const { book } = await api<{ book: Book }>('/api/books', 'POST', { text: pasted, title, render });
+      setPasted('');
+      setTitle('');
+      openBook(book.id);
+    } catch (e) { fail('没有保存成功', e); } finally { setImporting(false); }
+  }
+
   async function removeBook(book: BookItem) {
     if (!window.confirm(`删除《${book.title}》和它的所有录音？`)) return;
     try {
@@ -155,11 +167,21 @@ export default function AudiobookView() {
 
         {!bookId && (
           <>
+            <section className="space-y-2" data-testid="paste">
+              <Textarea aria-label="粘贴文字" className="max-h-[45vh] min-h-32 text-sm leading-7" value={pasted} onChange={(e) => setPasted(e.target.value)} placeholder="把要读的文字贴在这里。人物说的话加上引号，会用各自的声音读。" />
+              {!!pasted.trim() && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input aria-label="标题" className="min-w-40 flex-1" value={title} maxLength={100} placeholder="标题，可不填" onChange={(e) => setTitle(e.target.value)} />
+                  <Button variant="outline" disabled={importing} onClick={() => void paste(false)}>先选声音</Button>
+                  <Button disabled={importing} onClick={() => void paste(true)}>直接生成</Button>
+                </div>
+              )}
+            </section>
             <input ref={fileInput} type="file" accept=".txt,.epub,text/plain,application/epub+zip" className="hidden" data-testid="book-file" onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); }} />
-            <Button disabled={importing} onClick={() => fileInput.current?.click()}>
+            <Button variant="outline" disabled={importing} onClick={() => fileInput.current?.click()}>
               {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} 导入 TXT 或 EPUB
             </Button>
-            {books?.length === 0 && <p className="text-sm text-zinc-500">还没有书。导入后会自动分章，并列出角色供你配音色。</p>}
+            {books?.length === 0 && <p className="text-sm text-zinc-500">还没有内容。贴一段文字或导入一本书，会自动分章、找出角色并配好声音。</p>}
             <ul className="divide-y divide-zinc-800">
               {books?.map((b) => (
                 <li key={b.id} className="flex items-center gap-2 py-2">

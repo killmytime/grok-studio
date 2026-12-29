@@ -8,6 +8,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/toast';
 import type { PresetVoice, VoiceProfile } from '@/app/lib/speech/voices';
+import ApiKeySection from './ApiKeySection';
 
 export interface VoiceState {
   voices: VoiceProfile[];
@@ -312,6 +313,7 @@ export default function VoiceManager({ open, onOpenChange, state, reload }: {
             <p className="border-t border-zinc-800 pt-3 text-xs text-zinc-500">Breeze TTS 2 的许可只允许个人和研究用途，生成的音频不能商用。</p>
           </>
         )}
+        {open && state?.speech && <ApiKeySection />}
       </DialogContent>
     </Dialog>
   );

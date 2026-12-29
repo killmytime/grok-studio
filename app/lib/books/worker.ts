@@ -1,6 +1,7 @@
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'fs';
 import { resolveSpeechBackend, type SpeechBackend } from '../backends';
-import { askDirector, directorEnabled, directUnits } from '../speech/director';
+import { autoVoice, findRoles } from '../speech/cast';
+import { directorEnabled, directUnits } from '../speech/director';
 import { cleanForSpeech, defaultLabels, mergeUnits, NARRATOR, splitUnits, type Label } from '../speech/segment';
 import { synthesizeSegment } from '../speech/synth';
 import { supportsReference } from '../speech/voices';
@@ -17,9 +18,6 @@ const ATTEMPTS = 3;
 const UNITS = 24;
 const SCAN_CHUNK = 4000;
 const SCAN_CHUNKS = 3;
-
-const MALE = ['zh_male', 'echo', 'onyx'];
-const FEMALE = ['shimmer', 'nova', 'coral', 'zh_female'];
 
 const state = globalThis as typeof globalThis & { __bookWorker?: { running: boolean } };
 
@@ -64,40 +62,12 @@ async function step(): Promise<boolean> {
   return true;
 }
 
-function autoVoice(roles: BookRole[], gender: string): string {
-  const pool = gender === '男' ? MALE : gender === '女' ? FEMALE : [];
-  if (!pool.length) return '';
-  const count = (id: string) => roles.filter((r) => r.voice_ref === `preset:${id}`).length;
-  return `preset:${pool.reduce((best, id) => (count(id) < count(best) ? id : best))}`;
-}
-
 function rememberRole(bookId: string, name: string, gender = '', description = '') {
   const roles = listRoles(bookId);
   const backend = resolveSpeechBackend();
   const existing = roles.find((r) => r.name === name);
-  addRole(bookId, { name, gender, description, voice_ref: existing || !supportsReference(backend) ? '' : autoVoice(roles, gender) });
+  addRole(bookId, { name, gender, description, voice_ref: existing || !supportsReference(backend) ? '' : autoVoice(roles.map((r) => r.voice_ref), gender) });
 }
-
-const SCAN_SYSTEM = `你在为有声书列角色表。读小说片段，列出有台词的角色。
-- name 用正文里最常用的称呼，同一个人只列一次，把别称写进 description。
-- gender 写“男”“女”或“未知”。
-- description 用一句话写年龄感、性格和说话方式，不超过 50 个字。
-- 不要列旁白，不要列只被提到、没开口的人。`;
-
-const SCAN_SCHEMA = {
-  type: 'object',
-  properties: {
-    roles: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: { name: { type: 'string' }, gender: { type: 'string' }, description: { type: 'string' } },
-        required: ['name', 'gender', 'description'],
-      },
-    },
-  },
-  required: ['roles'],
-};
 
 /** Reads the opening of the book. Characters who show up later are added when their chapter is labelled. */
 async function scanRoles(bookId: string) {
@@ -107,15 +77,9 @@ async function scanRoles(bookId: string) {
     if (sample.length >= SCAN_CHUNK * SCAN_CHUNKS) break;
   }
   for (let i = 0; i < SCAN_CHUNKS && i * SCAN_CHUNK < sample.length; i++) {
-    const known = listRoles(bookId).filter((r) => r.name !== NARRATOR).map((r) => `${r.name}（${r.description}）`).join('、');
-    const reply = await askDirector({
-      system: SCAN_SYSTEM,
-      user: `${known ? `已经列过：${known}\n只补充新角色。\n\n` : ''}${sample.slice(i * SCAN_CHUNK, (i + 1) * SCAN_CHUNK)}`,
-      schema: SCAN_SCHEMA, maxTokens: 1500, timeoutMs: 120_000,
-    });
-    for (const role of Array.isArray(reply?.roles) ? reply.roles : []) {
-      const name = String(role?.name || '').trim().slice(0, 20);
-      if (name && name !== NARRATOR) rememberRole(bookId, name, String(role.gender || ''), String(role.description || '').slice(0, 200));
+    const known = listRoles(bookId).filter((r) => r.name !== NARRATOR);
+    for (const role of await findRoles(sample.slice(i * SCAN_CHUNK, (i + 1) * SCAN_CHUNK), { known, timeoutMs: 120_000 })) {
+      rememberRole(bookId, role.name, role.gender, role.description);
     }
   }
 }
