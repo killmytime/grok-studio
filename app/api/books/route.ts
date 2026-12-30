@@ -1,15 +1,20 @@
 import { NextResponse } from 'next/server';
+import { rejectWhenOff } from '@/app/lib/books/enabled';
 import { importBook, importText } from '@/app/lib/books/import';
 import { createBook, listBooks, listChapters, queueChapters } from '@/app/lib/books/store';
 import { kickBookWorker } from '@/app/lib/books/worker';
 
 export async function GET() {
+  const off = rejectWhenOff();
+  if (off) return off;
   kickBookWorker();
   return NextResponse.json({ books: listBooks() });
 }
 
 /** Multipart uploads a file. JSON takes pasted text, and `render` starts recording right away. */
 export async function POST(req: Request) {
+  const off = rejectWhenOff();
+  if (off) return off;
   try {
     if (req.headers.get('content-type')?.includes('application/json')) {
       const body = await req.json().catch(() => ({}));

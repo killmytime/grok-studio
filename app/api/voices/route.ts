@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { readFileSync } from 'fs';
 import { resolveSpeechBackend } from '@/app/lib/backends';
+import { getIntegration } from '@/app/lib/integrations/catalog';
 import { getSetting } from '@/app/lib/db';
 import { directorEnabled, directorOptions, resolveDirectorBackend } from '@/app/lib/speech/director';
 import { createVoice, draftPath, listVoices, presetVoices, REFERENCE_TEXT, supportsReference } from '@/app/lib/speech/voices';
@@ -14,7 +15,7 @@ export async function GET() {
     try {
       presets = await presetVoices(backend);
     } catch {
-      error = '连不上 Breeze TTS，请确认它已启动';
+      error = `连不上 ${getIntegration(backend.provider).label}，请确认它已启动`;
     }
   }
   return NextResponse.json({

@@ -1,10 +1,13 @@
 import { NextResponse } from 'next/server';
+import { rejectWhenOff } from '@/app/lib/books/enabled';
 import { deleteBook, getBook, listChapters, listRoles, pauseBook, queueChapters, updateBook } from '@/app/lib/books/store';
 import { kickBookWorker } from '@/app/lib/books/worker';
 
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(_: Request, { params }: Ctx) {
+  const off = rejectWhenOff();
+  if (off) return off;
   const { id } = await params;
   const book = getBook(id);
   if (!book) return NextResponse.json({ error: 'not found' }, { status: 404 });
@@ -14,6 +17,8 @@ export async function GET(_: Request, { params }: Ctx) {
 
 /** `scan` lists characters again; `direct` and `render` queue chapters; `pause` empties the queue. */
 export async function POST(req: Request, { params }: Ctx) {
+  const off = rejectWhenOff();
+  if (off) return off;
   const { id } = await params;
   if (!getBook(id)) return NextResponse.json({ error: 'not found' }, { status: 404 });
   const body = await req.json().catch(() => ({}));
@@ -27,6 +32,8 @@ export async function POST(req: Request, { params }: Ctx) {
 }
 
 export async function DELETE(_: Request, { params }: Ctx) {
+  const off = rejectWhenOff();
+  if (off) return off;
   if (!deleteBook((await params).id)) return NextResponse.json({ error: 'not found' }, { status: 404 });
   return NextResponse.json({ ok: true });
 }

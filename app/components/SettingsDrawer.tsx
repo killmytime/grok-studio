@@ -101,6 +101,7 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
       default_resolution: form.default_resolution,
       default_n: form.default_n,
       edit_compatibility_mode: form.edit_compatibility_mode,
+      audiobook_enabled: form.audiobook_enabled,
     });
     await refresh();
     setOpen(false);
@@ -844,6 +845,19 @@ export default function SettingsDrawer({ settings, onSave, onTest }: Props) {
                 <Input value={form.max_tokens || '4096'} onChange={(e) => set('max_tokens', e.target.value)} className="settings-input mt-1" />
               </Field>
             </div>
+          </section>
+
+          <section className="space-y-2">
+            <div className="text-xs font-medium text-zinc-300">可选模块</div>
+            <label className="flex items-center gap-2 text-sm text-zinc-300">
+              <input
+                type="checkbox"
+                checked={form.audiobook_enabled !== '0'}
+                onChange={(e) => set('audiobook_enabled', e.target.checked ? '1' : '0')}
+              />
+              有声书
+            </label>
+            <div className="text-[10px] text-zinc-600">关掉并保存后，入口隐藏，后台合成停下。已有的书和录音都保留，重新打开后接着做。</div>
           </section>
 
           <div className="flex flex-wrap gap-2 pt-2">

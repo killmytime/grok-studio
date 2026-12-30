@@ -1,5 +1,8 @@
 export type Capability = 'chat' | 'image.generate' | 'image.edit' | 'speech';
 
+/** `reference`: reads in the voice of a recording sent along. `design`: makes a voice from a description. */
+export type SpeechTrait = 'reference' | 'design';
+
 export interface IntegrationField {
   key: string;
   label: string;
@@ -16,6 +19,7 @@ export interface IntegrationManifest {
   label: string;
   shortLabel: string;
   capabilities: Capability[];
+  speechTraits?: SpeechTrait[];
   requiresApiKey: boolean;
   defaultModels: Partial<Record<Capability, string>>;
   extraFields?: IntegrationField[];
@@ -118,6 +122,7 @@ export const INTEGRATIONS: IntegrationManifest[] = [
     label: 'Breeze TTS',
     shortLabel: 'Breeze',
     capabilities: ['speech'],
+    speechTraits: ['reference', 'design'],
     requiresApiKey: false,
     defaultModels: { speech: 'zh_female' },
     extraFields: [
@@ -139,6 +144,10 @@ export function canonicalIntegrationId(id: string | undefined | null): string {
 
 export function hasCapability(id: string | undefined | null, cap: Capability): boolean {
   return getIntegration(id).capabilities.includes(cap);
+}
+
+export function hasSpeechTrait(id: string | undefined | null, trait: SpeechTrait): boolean {
+  return !!getIntegration(id).speechTraits?.includes(trait);
 }
 
 export function integrationsFor(cap: Capability): IntegrationManifest[] {

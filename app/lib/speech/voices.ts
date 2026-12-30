@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync, w
 import { join } from 'path';
 import { bearerHeaders, ttsServiceRoot, type SpeechBackend } from '../backends';
 import { getDb } from '../db';
+import { getIntegration, hasSpeechTrait } from '../integrations/catalog';
 import { openSpeechStream } from '../providers/tts';
 import { parseWavHeader } from '../wav-stream-player';
 import { pcmSeconds, wavHeader } from './wav';
@@ -93,7 +94,7 @@ export function deleteVoice(id: string): boolean {
 }
 
 export function supportsReference(backend: SpeechBackend | null): boolean {
-  return backend?.provider === 'breezetts';
+  return !!backend && hasSpeechTrait(backend.provider, 'reference');
 }
 
 /** Breeze describes most of its own voices in English. */
@@ -141,7 +142,7 @@ export async function resolveReference(ref: string, backend: SpeechBackend): Pro
   if (voice && existsSync(/* turbopackIgnore: true */ dataPath(voice.ref_path))) {
     return { abs: dataPath(voice.ref_path), text: voice.ref_text };
   }
-  return presetReference(ref.startsWith(PRESET) ? ref.slice(PRESET.length) : backend.voice || 'zh_female', backend);
+  return presetReference(ref.startsWith(PRESET) ? ref.slice(PRESET.length) : backend.voice || getIntegration(backend.provider).defaultModels.speech || '', backend);
 }
 
 export function isVoiceRef(ref: string): boolean {
@@ -151,7 +152,7 @@ export function isVoiceRef(ref: string): boolean {
 const draftRel = (id: string) => `voices/drafts/${id}.wav`;
 
 export async function designVoice(description: string, backend: SpeechBackend): Promise<{ id: string; path: string }> {
-  if (!supportsReference(backend)) throw badRequest('用文字设计音色需要把「朗读」绑到 Breeze TTS');
+  if (!hasSpeechTrait(backend.provider, 'design')) throw badRequest('当前朗读服务不能用文字设计音色，请把「朗读」绑到 Breeze TTS');
   const buf = await readAll({
     text: REFERENCE_TEXT, rawInstruct: description, seed: Math.floor(Math.random() * 1e9), backend: { ...backend, instruct: '' },
   });

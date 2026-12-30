@@ -72,6 +72,12 @@ docker compose up -d --build
 
 地址只来自供应商 URL。高级配置里的 Cookie 空着就不带；填了 `Name=value` 才会放进请求的 Cookie 头。提交 `/prompt` 后立刻返回 pending，后台轮询 `/history`，再从 `/view` 把图存进 `data/images/`。
 
+## 可选模块和朗读供应商
+
+有声书的代码在 `app/lib/books/`、`app/api/books/`、`app/audiobook/` 和 `AudiobookView.tsx`。开关是设置项 `audiobook_enabled`，默认开；关掉后页面和 `/api/books` 返回 404，后台任务停下，表和录音不动。只有 `instrumentation.ts` 可以从外面引用它。
+
+朗读供应商能做什么写在 `catalog.ts` 的 `speechTraits`：`reference` 是能按参考录音读，`design` 是能用文字设计音色。功能判断看这个，不看供应商名字。请求格式的差别留在 `providers/tts.ts`。
+
 ## 目录
 
 ```

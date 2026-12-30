@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { rejectWhenOff } from '@/app/lib/books/enabled';
 import { clearLines, getLine, listRoles, queueChapters, updateLine } from '@/app/lib/books/store';
 import { kickBookWorker } from '@/app/lib/books/worker';
 import { MAX_SEGMENT } from '@/app/lib/speech/segment';
@@ -6,6 +7,8 @@ import { MAX_SEGMENT } from '@/app/lib/speech/segment';
 type Ctx = { params: Promise<{ id: string; lineId: string }> };
 
 export async function PATCH(req: Request, { params }: Ctx) {
+  const off = rejectWhenOff();
+  if (off) return off;
   const { id, lineId } = await params;
   const line = getLine(id, lineId);
   if (!line) return NextResponse.json({ error: 'not found' }, { status: 404 });
@@ -28,6 +31,8 @@ export async function PATCH(req: Request, { params }: Ctx) {
 
 /** Records this line again, then rebuilds the chapter once every line is ready. */
 export async function POST(_: Request, { params }: Ctx) {
+  const off = rejectWhenOff();
+  if (off) return off;
   const { id, lineId } = await params;
   const line = getLine(id, lineId);
   if (!line) return NextResponse.json({ error: 'not found' }, { status: 404 });

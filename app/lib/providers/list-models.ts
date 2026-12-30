@@ -1,6 +1,6 @@
 import { bearerHeaders, comfyRoot, normalizeChatBaseUrl, normalizeImagenBaseUrl, ttsServiceRoot } from '../backends';
 import { ComfyError, listUnets } from './comfy/client';
-import { canonicalIntegrationId, getIntegration, type Capability } from '../integrations/catalog';
+import { canonicalIntegrationId, getIntegration, hasCapability, type Capability } from '../integrations/catalog';
 
 export interface RemoteModel {
   id: string;
@@ -13,7 +13,7 @@ export function modelsBaseUrl(kind: string, raw: string): string {
   if (!trimmed) return '';
   if (k === 'imagen') return normalizeImagenBaseUrl(trimmed);
   if (k === 'ollama') return normalizeChatBaseUrl(trimmed, 'ollama');
-  if (k === 'qwen3tts' || k === 'breezetts') return ttsServiceRoot(trimmed);
+  if (hasCapability(k, 'speech')) return ttsServiceRoot(trimmed);
   if (k === 'comfyui') return comfyRoot(trimmed);
   if (/\/v1$/i.test(trimmed)) return trimmed;
   return trimmed;
@@ -26,7 +26,7 @@ export function guessModelCapabilities(kind: string, modelId: string): Capabilit
   let guessed: Capability[];
   if (integration.id === 'imagen') guessed = ['image.generate'];
   else if (integration.id === 'comfyui') guessed = ['image.generate', 'image.edit'];
-  else if (integration.id === 'qwen3tts' || integration.id === 'breezetts') guessed = ['speech'];
+  else if (hasCapability(integration.id, 'speech')) guessed = ['speech'];
   else if (integration.id === 'ollama') guessed = ['chat'];
   else if (/imagine|image|dall|flux|sd-|diffusion|turbo/.test(id) && !/chat|instruct|latest$/.test(id)) {
     guessed = ['image.generate', 'image.edit'];
@@ -85,7 +85,7 @@ export async function listRemoteModels(opts: {
       throw e;
     }
   }
-  const endpoint = kind === 'qwen3tts' || kind === 'breezetts' ? `${base}/v1/audio/voices` : `${base}/models`;
+  const endpoint = hasCapability(kind, 'speech') ? `${base}/v1/audio/voices` : `${base}/models`;
   let res = await fetch(endpoint, { headers });
   let data = await res.json().catch(() => ({}));
 

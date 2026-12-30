@@ -7,6 +7,7 @@ import { synthesizeSegment } from '../speech/synth';
 import { supportsReference } from '../speech/voices';
 import { pcmSeconds, silence, wavHeader } from '../speech/wav';
 import { parseWavHeader, type WavFormat } from '../wav-stream-player';
+import { audiobookEnabled } from './enabled';
 import {
   addRole, bookDir, bookFile, failLine, getChapter, listBooks, listChapters, listLines, listRoles, nextQueuedChapter,
   replaceLines, saveLineAudio, updateBook, updateChapter, type BookLine, type BookRole, type ChapterRow,
@@ -21,14 +22,14 @@ const SCAN_CHUNKS = 3;
 
 const state = globalThis as typeof globalThis & { __bookWorker?: { running: boolean } };
 
-/** Queued work lives in the database, so calling this after a restart picks up where it stopped. */
+/** Queued work lives in the database, so calling this after a restart, or after the module is switched back on, picks up where it stopped. */
 export function kickBookWorker() {
   const worker = (state.__bookWorker ??= { running: false });
-  if (worker.running) return;
+  if (worker.running || !audiobookEnabled()) return;
   worker.running = true;
   void (async () => {
     try {
-      while (await step());
+      while (audiobookEnabled() && await step());
     } catch (e) {
       console.error('book worker', e);
     } finally {
@@ -53,6 +54,7 @@ async function step(): Promise<boolean> {
   if (!chapter) return false;
   try {
     if (!listLines(chapter.id).length) await directChapter(chapter);
+    if (!audiobookEnabled()) return false;
     const now = getChapter(chapter.id);
     if (now?.want === 'render') await renderChapter(chapter);
     else if (now?.want === 'direct') updateChapter(chapter.id, { want: null, progress: null });
@@ -91,7 +93,7 @@ async function directChapter(chapter: ChapterRow) {
   let missed = 0;
   const total = Math.ceil(units.length / UNITS);
   for (let i = 0; i < total; i++) {
-    if (!getChapter(chapter.id)?.want) return;
+    if (!audiobookEnabled() || !getChapter(chapter.id)?.want) return;
     updateChapter(chapter.id, { progress: `标注 ${i + 1}/${total}` });
     const group = units.slice(i * UNITS, (i + 1) * UNITS);
     if (!directorEnabled()) {
@@ -113,7 +115,7 @@ async function directChapter(chapter: ChapterRow) {
     }
     labels.push(...result.labels);
   }
-  if (!getChapter(chapter.id)?.want) return;
+  if (!audiobookEnabled() || !getChapter(chapter.id)?.want) return;
   replaceLines(chapter.id, mergeUnits(units, labels));
   updateChapter(chapter.id, { error: missed ? `导演模型有 ${missed}/${total} 批没标成，这些先按旁白平读，可以重新标注` : null });
 }
@@ -166,7 +168,7 @@ async function renderChapter(chapter: ChapterRow) {
 
   const run = async () => {
     // The list is read again every time, so edits made meanwhile are picked up.
-    while (getChapter(chapter.id)?.want === 'render' && failures < ATTEMPTS) {
+    while (audiobookEnabled() && getChapter(chapter.id)?.want === 'render' && failures < ATTEMPTS) {
       const lines = listLines(chapter.id);
       const line = lines.find((l) => !l.audio_path && !l.error && !active.has(l.id));
       if (!line) return;
@@ -180,7 +182,7 @@ async function renderChapter(chapter: ChapterRow) {
   await Promise.all(Array.from({ length: PARALLEL }, run));
 
   const now = getChapter(chapter.id);
-  if (now?.want !== 'render') return;
+  if (!audiobookEnabled() || now?.want !== 'render') return;
   // Any edit drops the chapter recording, so one that is still here is current.
   if (now.audio_path) {
     updateChapter(chapter.id, { want: null, progress: null });
