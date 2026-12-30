@@ -39,10 +39,17 @@ const DEFAULTS: Record<string, string> = {
   jetson_seed: process.env.JETSON_SEED || '',
 };
 
+const MASK = '********';
+const isSecret = (key: string) => /(^|_)api_key$/.test(key);
+
 export async function GET() {
   const dbSettings = getAllSettings();
   const settings = { ...DEFAULTS, ...dbSettings };
   delete settings[API_KEY_SETTING];
+  // 密钥只在服务端用，不回传给浏览器
+  for (const key of Object.keys(settings)) {
+    if (isSecret(key) && settings[key]) settings[key] = MASK;
+  }
   ensureDefaultVendor();
   ensureComfyVendor();
   const chat = resolveChatBackend();
@@ -59,7 +66,7 @@ export async function GET() {
     resolved_image_edit_provider: edit.provider,
     active,
     kinds: INTEGRATIONS,
-    vendors: listVendors().map((v) => ({ ...v, api_key: v.api_key ? '********' : '' })),
+    vendors: listVendors().map((v) => ({ ...v, api_key: v.api_key ? MASK : '' })),
     bindings: listBindings(),
     auth_required: accessEnabled(),
     app_version: APP_VERSION,
@@ -70,6 +77,8 @@ export async function POST(req: Request) {
   const body = await req.json();
   Object.entries(body).forEach(([k, v]) => {
     if (typeof v !== 'string' || k === API_KEY_SETTING) return;
+    // 原样送回的掩码表示没改，保留已存的密钥
+    if (isSecret(k) && v === MASK) return;
     if (k.startsWith('resolved_') || k === 'active' || k === 'vendors' || k === 'bindings' || k === 'kinds' || k === 'auth_required' || k === 'app_version') return;
     setSetting(k, v);
   });
