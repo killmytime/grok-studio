@@ -887,14 +887,16 @@ export default function GrokStudio() {
               <BookOpen className="h-4 w-4" />
               <span className="hidden sm:inline">手册</span>
             </Link>
-            <Link
-              href="/audiobook"
-              className="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 md:h-8"
-              title="有声书"
-            >
-              <Headphones className="h-4 w-4" />
-              <span className="hidden sm:inline">有声书</span>
-            </Link>
+            {settings.audiobook_enabled === '1' && (
+              <Link
+                href="/audiobook"
+                className="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 md:h-8"
+                title="有声书"
+              >
+                <Headphones className="h-4 w-4" />
+                <span className="hidden sm:inline">有声书</span>
+              </Link>
+            )}
             <Link
               href="/gallery"
               className="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 md:h-8"

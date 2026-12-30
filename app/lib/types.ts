@@ -84,5 +84,7 @@ export interface AppSettings {
   resolved_image_generate_base_url?: string;
   resolved_image_edit_base_url?: string;
   custom_system_prompt?: string;
+  /** '0' hides and stops audiobooks. */
+  audiobook_enabled?: string;
   active?: ActiveBackends;
 }

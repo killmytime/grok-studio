@@ -20,6 +20,7 @@ const DEFAULTS: Record<string, string> = {
   default_aspect_ratio: '1:1',
   default_resolution: '1k',
   default_n: '1',
+  audiobook_enabled: '1',
   edit_compatibility_mode: 'json',
   chat_provider: process.env.CHAT_PROVIDER || 'grok',
   chat_base_url: process.env.CHAT_BASE_URL || '',

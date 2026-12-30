@@ -210,7 +210,7 @@ export default function VoiceManager({ open, onOpenChange, state, reload }: {
 
   const tab = (on: boolean) => `rounded-full border px-3 py-1 text-xs ${on ? 'border-blue-600 bg-blue-600 text-white' : 'border-zinc-700 text-zinc-400 hover:bg-zinc-800'}`;
   const notice = !state ? '' : !state.speech ? '还没有绑定朗读服务。先到设置里添加 Breeze TTS 或 Qwen3TTS。'
-    : !state.supported ? '当前朗读服务是 Qwen3TTS，它按自己绑定的音色读。固定角色声音需要把「朗读」绑到 Breeze TTS。' : state.error;
+    : !state.supported ? '当前朗读服务只按自己绑定的音色读。固定角色声音需要把「朗读」绑到 Breeze TTS。' : state.error;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

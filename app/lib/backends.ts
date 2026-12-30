@@ -96,7 +96,7 @@ function fromVendor(vendor: Vendor, model: string, cap: Capability): CapabilityB
   }
   if (kind === 'ollama') baseUrl = normalizeChatBaseUrl(baseUrl, 'ollama');
   if (kind === 'imagen') baseUrl = normalizeImagenBaseUrl(baseUrl);
-  if (kind === 'qwen3tts' || kind === 'breezetts') baseUrl = ttsServiceRoot(baseUrl);
+  if (hasCapability(kind, 'speech')) baseUrl = ttsServiceRoot(baseUrl);
   if (kind === 'comfyui') baseUrl = comfyRoot(baseUrl);
   const resolvedModel = firstNonEmpty(model, integration.defaultModels[cap], model);
   return { provider: kind, baseUrl, apiKey, model: resolvedModel };

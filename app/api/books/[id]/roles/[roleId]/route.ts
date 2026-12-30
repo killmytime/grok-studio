@@ -1,8 +1,11 @@
 import { NextResponse } from 'next/server';
+import { rejectWhenOff } from '@/app/lib/books/enabled';
 import { updateRole } from '@/app/lib/books/store';
 import { isVoiceRef } from '@/app/lib/speech/voices';
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string; roleId: string }> }) {
+  const off = rejectWhenOff();
+  if (off) return off;
   const { id, roleId } = await params;
   const body = await req.json().catch(() => ({}));
   const patch: Parameters<typeof updateRole>[2] = {};

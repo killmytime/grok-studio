@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { apiError, rejectWithoutKey } from '@/app/lib/api-key';
 import { resolveSpeechBackend } from '@/app/lib/backends';
+import { getIntegration } from '@/app/lib/integrations/catalog';
 import { listVoices, presetVoices, supportsReference } from '@/app/lib/speech/voices';
 
 export async function GET(req: Request) {
@@ -17,6 +18,6 @@ export async function GET(req: Request) {
       ],
     });
   } catch {
-    return apiError(502, '连不上 Breeze TTS，请确认它已启动');
+    return apiError(502, `连不上 ${getIntegration(backend.provider).label}，请确认它已启动`);
   }
 }

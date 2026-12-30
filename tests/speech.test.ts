@@ -220,6 +220,33 @@ describe('books', () => {
     expect(existsSync(join(DIR, 'audiobooks', book.id))).toBe(false);
   });
 
+  it('stops mid-chapter when switched off, keeps the queue, and resumes', async () => {
+    setSetting('director_enabled', '0');
+    const book = store.createBook({ title: '开关', chapters: [{ title: '一', text: Array.from({ length: 12 }, (_, i) => `“第${i}句台词在这里。”\n旁白第${i}句。`).join('\n') }] });
+    const chapter = store.listChapters(book.id)[0];
+    const recorded = () => store.listLines(chapter.id).filter((l) => l.audio_path).length;
+    store.queueChapters(book.id, [chapter.id], 'render');
+    await settle(() => recorded() > 0);
+    setSetting('audiobook_enabled', '0');
+    try {
+      expect((await booksRoute.GET()).status).toBe(404);
+      await new Promise((r) => setTimeout(r, 300));
+      const stopped = recorded();
+      expect(stopped).toBeLessThan(store.listLines(chapter.id).length);
+      kickBookWorker();
+      await new Promise((r) => setTimeout(r, 150));
+      expect(recorded()).toBe(stopped);
+      expect(store.getChapter(chapter.id)).toMatchObject({ want: 'render', error: null, audio_path: null });
+      expect((await post({ text: '聊天朗读照常。' })).status).toBe(200);
+    } finally {
+      setSetting('audiobook_enabled', '1');
+    }
+    expect((await booksRoute.GET()).status).toBe(200);
+    await settle(() => !!store.getChapter(chapter.id)?.audio_path);
+    store.deleteBook(book.id);
+    setSetting('director_enabled', '1');
+  });
+
   it('stops with a message when the service is down, then resumes', async () => {
     setSetting('director_enabled', '0');
     const book = store.createBook({ title: '断点', chapters: [{ title: '一', text: '雨停了。' }] });
